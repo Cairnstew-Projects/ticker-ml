@@ -40,6 +40,9 @@ jobs:
 
       - name: Check usage budget
         id: gate
+        # A missing/unlinked credential must skip paid work, not paint the
+        # repository red. The paid steps below only run on should_run == 'true'.
+        continue-on-error: true
         uses: Cairnstew/opencode-ci@v0.6.1
         with:
           command: gate
@@ -55,3 +58,6 @@ jobs:
           echo "should_run: ${{ steps.gate.outputs.should_run }}"
           echo "reason: ${{ steps.gate.outputs.reason }}"
           echo "monthly: ${{ steps.gate.outputs.monthly_percent }}%"
+          if [ -z "${{ steps.gate.outputs.decision }}" ]; then
+            echo "::warning title=opencode credential::OIDC exchange failed. Link this repository to the Console credential, or add an OPENCODE_API_KEY secret."
+          fi

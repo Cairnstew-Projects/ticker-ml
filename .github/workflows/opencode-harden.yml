@@ -103,6 +103,9 @@ jobs:
 
       - name: Check usage budget
         id: gate
+        # A missing/unlinked credential must skip paid work, not paint the
+        # repository red. The paid steps below only run on should_run == 'true'.
+        continue-on-error: true
         uses: Cairnstew/opencode-ci@v0.6.1
         with:
           command: gate
