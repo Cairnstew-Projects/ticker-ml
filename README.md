@@ -1,0 +1,190 @@
+# ticker-ml
+
+Week 9-inspired **time-series forecasting on crypto data**: pull price history
+with [tickerkit](https://github.com/Cairnstew/tickerkit), join the per-hour
+sentiment vectors from
+[ticker-news-signals](https://github.com/Cairnstew/ticker-news-signals), and
+train the three architectures from the lecture — **Fully Connected**, **1-D
+CNN**, and **LSTM** — with PyTorch.
+
+The point is the *procedure*: a sliding-window dataset, a chronological
+train/validation/test split, a leakage-free scaler, and metrics that include the
+naive persistence baseline. A forecast that cannot beat "tomorrow equals today"
+has not learned anything worth reporting.
+
+```console
+$ ticker-ml demo
+runs: runs/demo-20261212T221500Z
+model           MAE       RMSE    MAPE %   sMAPE %   skill   dir %
+------------------------------------------------------------------
+dense       0.10036    0.12029   191.824    66.306  -0.269   53.91
+cnn         0.11497    0.14540   259.740    64.563  -0.454   52.17
+lstm        0.26533    0.32960   407.836   122.397  -2.356   51.30
+```
+
+## What maps to Week 9
+
+| Lecture / lab | Here |
+|---|---|
+| Sliding window turns a series into `(X, y)` | `ticker_ml.data.windows` |
+| Chronological train / validation / test | contiguous splits, windows built inside each |
+| Fully Connected | `ticker_ml.models.DenseForecaster` (flattened window) |
+| 1-D CNN | `ticker_ml.models.CNNForecaster` (`padding="same"`) |
+| LSTM | `ticker_ml.models.LSTMForecaster` |
+| Huber loss, MAPE comparison | `TrainConfig`, `ticker_ml.metrics` |
+| Artificial sine + trend + noise | `ticker_ml.synthetic` (offline, seeded) |
+| Generative models (GAN/VAE/diffusion) | out of scope for this first milestone |
+
+The lab's `MAPE` is kept for parity, but it skips true values near zero instead
+of producing an infinite error. `sMAPE`, MAE, RMSE, **skill vs naive**, and
+direction accuracy are reported alongside it.
+
+## Setup
+
+```bash
+nix develop          # python 3.12 + cached CPU torch + pytest + ruff + basedpyright
+```
+
+The flake pins `nixos-25.11` because its `python312Packages.torch` is in
+`cache.nixos.org`; an unstable revision would build PyTorch from source.
+
+Not using Nix:
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -e ".[dev]"
+```
+
+## Quickstart — offline
+
+```bash
+just demo                       # Dense + CNN + LSTM on the synthetic series
+python -m ticker_ml demo --length 2000 --epochs 20
+python tools/validate_notebook.py   # executes notebooks/synthetic_lab.ipynb
+```
+
+Everything above is deterministic and network-free; the test suite uses the same
+path.
+
+## Quickstart — real data
+
+The two producers are external commands. Put them on `PATH` (or set
+`TICKER_ML_TICKERKIT` / `TICKER_ML_NEWS_SIGNALS`):
+
+```bash
+# tickerkit: install once, or run it through Nix
+pip install "git+https://github.com/Cairnstew/tickerkit.git@main"
+# ticker-news-signals
+pip install -e ../ticker-news-signals
+```
+
+Then:
+
+```bash
+ticker-ml fetch   BTC/USD --timeframe 1h --start 2026-09-01 --end 2026-12-01
+ticker-ml signals BTC/USD --start 2026-09-01 --end 2026-12-01
+
+ticker-ml train \
+  --prices  data/BTC_USD_1h_prices.csv \
+  --signals data/BTC_USD_signals.jsonl \
+  --model lstm --window 45 --epochs 30
+```
+
+`fetch` runs `tickerkit <ticker> --history --json`; `signals` runs
+`ticker-news-signals history` (Wayback archive, so a sparse window is normal).
+For live hourly news, run `ticker-news-signals pull --append` from a timer and
+point `--signals` at the same JSONL file.
+
+The canonical file shapes are in [`data/README.md`](data/README.md).
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `ticker-ml demo` | train all three models on the synthetic series (offline) |
+| `ticker-ml fetch TICKER` | write a canonical prices CSV via tickerkit history |
+| `ticker-ml signals TICKER` | write canonical sentiment JSONL via ticker-news-signals |
+| `ticker-ml train` | train one model on `--prices` + optional `--signals` |
+| `ticker-ml show --run DIR` | print a saved run's metrics |
+| `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
+
+`ticker-ml train --help` lists the model, window, horizon, feature, split, and
+optimiser knobs.
+
+```bash
+ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn
+```
+
+The default feature set is `close,close_return,sentiment_score,article_count,
+novelty_flag,signals_missing`. Hours with no news carry `signals_missing=1` plus
+neutral values, so an absent signal is visible rather than a fake confident zero.
+
+### Automation
+
+GitHub Actions runs lint, typecheck, and the offline suite
+(`.github/workflows/ci.yml`) and executes the notebook on a schedule. Headless
+[opencode-ci](https://github.com/Cairnstew/opencode-ci) jobs cover:
+
+| Workflow | Trigger |
+|---|---|
+| `opencode-gate.yml` | push to `main`, manual — budget check only |
+| `opencode-feature.yml` | daily — recommend and implement one small feature PR |
+| `opencode-harden.yml` | every other day — harden + verify PR |
+| `opencode-issue.yml` | issues / `opencode-fix` label / manual |
+| `opencode-pr-review.yml` | PR opened/synchronised, or dispatched by bot workflows |
+
+Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
+warning). The OIDC client ids are copied from the sibling repos; swap them if
+this repository gets its own Console credential.
+
+## Layout
+
+```
+src/ticker_ml/
+  config.py       environment + paths
+  sources.py      subprocess seam: tickerkit and ticker-news-signals
+  data/           canonical files, alignment, scaling, sliding windows
+  models/         dense / cnn / lstm, one concept per module
+  metrics.py      MAE, RMSE, MAPE, sMAPE, naive skill, direction
+  train.py        training loop, early stopping, checkpoints
+  evaluate.py     reload a run and predict a split
+  pipelines.py    demo / dataset composition used by CLI and notebook
+  cli.py          argparse surface
+examples/         synthetic benchmark, crypto training, data inspection
+tests/            offline suite (68 tests)
+notebooks/        generated Week 9 lab notebook
+docs/             architecture and the Week 10 RL seam
+prompts/          opencode-ci feature prompt
+```
+
+## Testing
+
+```bash
+just test          # offline suite
+just check         # lint + typecheck + tests
+nix flake check    # sandboxed ruff + offline tests
+```
+
+Network and real-source tests are marked `live` and never run by default.
+Training is CPU-deterministic for a fixed seed; the determinism test compares
+checkpoint tensors.
+
+## Honest evaluation
+
+- The scaler is fitted on the **training split only**.
+- Windows are built inside each contiguous split, so no sample straddles a
+  boundary.
+- Every metric block includes the persistence baseline. `skill > 0` is the bar.
+- One split and one run are not an out-of-sample measurement. Report the spread
+  across seeds before claiming an edge.
+
+## Roadmap
+
+The Week 10 reinforcement-learning seam — a Gymnasium env over the same windowed
+frame, then PPO — is specified in [`docs/rl-roadmap.md`](docs/rl-roadmap.md).
+It is deliberately not implemented in this milestone.
+
+## License
+
+MIT.

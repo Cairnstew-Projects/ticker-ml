@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from ticker_ml.data.windows import DEFAULT_FEATURES, WindowSpec, build_windows
+from ticker_ml.errors import DataContractError
+from ticker_ml.pipelines import synthetic_dataset
+
+
+def test_synthetic_dataset_shapes() -> None:
+    data = synthetic_dataset(length=300, window=20, horizon=1)
+    assert len(data.train) == int(300 * 0.7) - 20
+    assert len(data.val) == int(300 * 0.15) - 20
+    assert len(data.test) == (300 - int(300 * 0.7) - int(300 * 0.15)) - 20
+    for split in (data.train, data.val, data.test):
+        assert split.X.shape[1:] == (20, 1)
+        assert split.y.shape == (len(split),)
+        assert len(split.timestamps) == len(split)
+        assert np.isfinite(split.X).all()
+
+
+def test_split_windows_do_not_straddle_boundaries() -> None:
+    data = synthetic_dataset(length=500, window=10)
+    train_end = data.train.timestamps.max()
+    val_start = data.val.timestamps.min()
+    test_start = data.test.timestamps.min()
+    assert train_end < val_start <= data.val.timestamps.max() < test_start
+
+
+def test_offset_horizon_moves_target() -> None:
+    one = synthetic_dataset(length=300, window=10, horizon=1)
+    three = synthetic_dataset(length=300, window=10, horizon=3)
+    assert len(three.train) == len(one.train) - 2
+    assert three.train.timestamps[0] > one.train.timestamps[0]
+
+
+def test_target_and_feature_validation(price_frame) -> None:
+    with pytest.raises(DataContractError):
+        build_windows(price_frame, WindowSpec(window=10, features=("close", "nope")))
+    with pytest.raises(DataContractError):
+        build_windows(price_frame, WindowSpec(window=10, target="nope"))
+
+
+def test_duplicate_index_rejected(price_frame) -> None:
+    broken = price_frame.copy()
+    broken = broken.iloc[[0, 0, 1, 2]].copy()
+    with pytest.raises(DataContractError):
+        build_windows(broken, WindowSpec(window=5, features=("close",)))
+
+
+def test_too_short_split_is_actionable() -> None:
+    with pytest.raises(DataContractError, match="fetch a longer history"):
+        synthetic_dataset(length=60, window=40)
+
+
+def test_spec_round_trip() -> None:
+    spec = WindowSpec(window=7, horizon=2, features=("close", "signals_missing"))
+    assert WindowSpec.from_dict(spec.to_dict()) == spec
+
+
+def test_spec_rejects_bad_fractions() -> None:
+    with pytest.raises(ValueError):
+        WindowSpec(window=5, train_fraction=0.8)
+    with pytest.raises(ValueError):
+        WindowSpec(window=0)
+    with pytest.raises(ValueError):
+        WindowSpec(features=("close", "close"))
+
+
+def test_default_features_include_the_sentiment_contract() -> None:
+    assert "sentiment_score" in DEFAULT_FEATURES
+    assert "signals_missing" in DEFAULT_FEATURES

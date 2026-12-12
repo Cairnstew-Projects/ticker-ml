@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+from ticker_ml.data.scale import Normalizer
+from ticker_ml.evaluate import load_checkpoint, predict, predict_split
+from ticker_ml.pipelines import synthetic_dataset, train_dataset
+from ticker_ml.train import TrainConfig, train
+
+
+def _tiny(length: int = 200, window: int = 10):
+    return synthetic_dataset(length=length, window=window, seed=5)
+
+
+def test_normalizer_fits_only_what_it_is_given() -> None:
+    train_X = np.array([[[1.0], [2.0]], [[3.0], [4.0]]])
+    train_y = np.array([1.5, 3.5])
+    normalizer = Normalizer.fit(train_X, train_y)
+    transformed = normalizer.transform_X(train_X)
+    assert abs(float(transformed.mean())) < 1e-6
+    restored = normalizer.inverse_y(normalizer.transform_y(train_y))
+    assert np.allclose(restored, train_y)
+    assert Normalizer.from_dict(normalizer.to_dict()) == normalizer
+
+
+def test_dense_training_writes_a_complete_run(tmp_path: Path) -> None:
+    data = _tiny()
+    config = TrainConfig(model="dense", epochs=2, hidden=8, batch_size=16, seed=1)
+    result = train(data, config, tmp_path / "run")
+    assert result.run_dir == tmp_path / "run"
+    assert result.model_path.is_file()
+    assert (result.run_dir / "metrics.json").is_file()
+    assert (result.run_dir / "history.json").is_file()
+    assert (result.run_dir / "run.json").is_file()
+    assert set(result.metrics) == {"train", "val", "test"}
+    assert result.test_metrics.n == len(data.test)
+    manifest = json.loads((result.run_dir / "run.json").read_text())
+    assert manifest["config"]["model"] == "dense"
+    assert manifest["train/val/test_samples"] == [len(data.train), len(data.val), len(data.test)]
+
+
+def test_training_is_deterministic_for_a_seed(tmp_path: Path) -> None:
+    data = _tiny()
+    config = TrainConfig(model="dense", epochs=2, hidden=8, batch_size=16, seed=3)
+    first = train(data, config, tmp_path / "a")
+    second = train(data, config, tmp_path / "b")
+    assert first.metrics["test"] == second.metrics["test"]
+    assert torch.equal(
+        torch.load(first.model_path, weights_only=True)["state_dict"]["net.1.weight"],
+        torch.load(second.model_path, weights_only=True)["state_dict"]["net.1.weight"],
+    )
+
+
+@pytest.mark.slow
+def test_all_three_models_train_one_epoch(tmp_path: Path) -> None:
+    data = _tiny(length=240)
+    for name in ("dense", "cnn", "lstm"):
+        result = train(
+            data,
+            TrainConfig(model=name, epochs=1, hidden=8, filters=4, kernel=3, batch_size=32),
+            tmp_path / name,
+        )
+        assert result.test_metrics.n == len(data.test)
+        assert np.isfinite(result.test_metrics.mae)
+
+
+def test_evaluate_reloads_and_predicts(tmp_path: Path) -> None:
+    data = _tiny()
+    result = train_dataset(
+        data,
+        TrainConfig(model="dense", epochs=1, hidden=8, batch_size=16),
+        out_dir=tmp_path / "run",
+    )
+    checkpoint = load_checkpoint(result.run_dir)
+    assert checkpoint.model_name == "dense"
+    frame = predict_split(checkpoint, data.test)
+    assert list(frame.columns) == ["actual", "predicted", "naive", "residual"]
+    assert len(frame) == len(data.test)
+    assert np.allclose(frame["actual"].to_numpy(), data.test.y)
+    from_public_api = predict(data, result.run_dir)
+    assert np.allclose(from_public_api["predicted"], frame["predicted"])
+
+
+def test_missing_checkpoint_is_actionable(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    with pytest.raises(TickerMLError, match=r"no model\.pt"):
+        load_checkpoint(tmp_path)
+
+
+def test_bad_split_name(tmp_path: Path) -> None:
+    data = _tiny()
+    with pytest.raises(ValueError):
+        predict(data, tmp_path, split="holdout")

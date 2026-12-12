@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Fetched data is local; the contract is documented in data/README.md.
+data/*
+!data/README.md
+runs/
+
+# Nix
+result
+result-*
+
+# direnv (generated environment + GC roots)
+.direnv/
+
+# Project-local Jupyter data dir, if tools/install_kernel.py is pointed at it
+.jupyter-data/
+
+# opencode-ci artifacts and usage ledger
+.opencode-ci/
+
+# Checkpoints and logs
+*.pt
+*.log
+
+# Editor / OS
+.idea/
+*.swp
+.DS_Store

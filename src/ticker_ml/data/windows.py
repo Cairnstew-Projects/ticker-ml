@@ -1,0 +1,183 @@
+"""Sliding-window construction and chronological splits.
+
+The Week 9 recipe: use ``window`` previous steps to predict the value
+``horizon`` steps ahead. Windows are built **inside** each contiguous split, so
+no sample straddles the train/validation/test boundary and no future value
+leaks into a training input.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ..errors import DataContractError
+
+DEFAULT_FEATURES = (
+    "close",
+    "close_return",
+    "sentiment_score",
+    "article_count",
+    "novelty_flag",
+    "signals_missing",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class WindowSpec:
+    window: int = 45
+    horizon: int = 1
+    target: str = "close"
+    features: tuple[str, ...] = DEFAULT_FEATURES
+    train_fraction: float = 0.7
+    val_fraction: float = 0.15
+    test_fraction: float = 0.15
+
+    def __post_init__(self) -> None:
+        if self.window < 1:
+            raise ValueError("window must be at least 1")
+        if self.horizon < 1:
+            raise ValueError("horizon must be at least 1")
+        if not self.features:
+            raise ValueError("at least one feature is required")
+        if len(set(self.features)) != len(self.features):
+            raise ValueError(f"duplicate feature names: {self.features}")
+        total = self.train_fraction + self.val_fraction + self.test_fraction
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(f"split fractions must sum to 1.0; got {total}")
+        if min(self.train_fraction, self.val_fraction, self.test_fraction) <= 0:
+            raise ValueError("every split fraction must be positive")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "window": self.window,
+            "horizon": self.horizon,
+            "target": self.target,
+            "features": list(self.features),
+            "train_fraction": self.train_fraction,
+            "val_fraction": self.val_fraction,
+            "test_fraction": self.test_fraction,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> WindowSpec:
+        return cls(
+            window=int(data["window"]),
+            horizon=int(data["horizon"]),
+            target=str(data["target"]),
+            features=tuple(str(f) for f in data["features"]),
+            train_fraction=float(data["train_fraction"]),
+            val_fraction=float(data["val_fraction"]),
+            test_fraction=float(data["test_fraction"]),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Split:
+    """Supervised tensors for one contiguous slice of the series."""
+
+    X: np.ndarray
+    y: np.ndarray
+    last_observed: np.ndarray
+    timestamps: pd.DatetimeIndex
+    name: str = "split"
+
+    def __post_init__(self) -> None:
+        n = self.X.shape[0]
+        if self.X.ndim != 3:
+            raise ValueError(f"{self.name}: X must be (samples, window, features)")
+        if self.y.shape != (n,) or self.last_observed.shape != (n,):
+            raise ValueError(f"{self.name}: y/last_observed must be ({n},)")
+        if len(self.timestamps) != n:
+            raise ValueError(f"{self.name}: timestamps must have {n} entries")
+
+    def __len__(self) -> int:
+        return int(self.X.shape[0])
+
+
+@dataclass(frozen=True, slots=True)
+class WindowedData:
+    spec: WindowSpec
+    feature_names: tuple[str, ...]
+    train: Split
+    val: Split
+    test: Split
+    frame: pd.DataFrame
+
+    @property
+    def target_index(self) -> int:
+        return self.feature_names.index(self.spec.target)
+
+
+def _split_frame(frame: pd.DataFrame, spec: WindowSpec, name: str) -> Split:
+    if not frame.index.is_monotonic_increasing:
+        frame = frame.sort_index()
+    values = frame.loc[:, list(spec.features)].to_numpy(dtype=np.float64)
+    target_position = spec.features.index(spec.target)
+    needed = spec.window + spec.horizon
+    if len(frame) < needed:
+        raise DataContractError(
+            f"{name} split has {len(frame)} row(s); need at least {needed} "
+            f"(window={spec.window}, horizon={spec.horizon})"
+        )
+
+    sample_count = len(frame) - needed + 1
+    X = np.stack([values[i : i + spec.window] for i in range(sample_count)])
+    y = np.array(
+        [values[i + spec.window + spec.horizon - 1, target_position] for i in range(sample_count)],
+        dtype=np.float64,
+    )
+    last = np.array(
+        [values[i + spec.window - 1, target_position] for i in range(sample_count)],
+        dtype=np.float64,
+    )
+    index = pd.DatetimeIndex(frame.index)
+    timestamps = index[spec.window + spec.horizon - 1 :][:sample_count]
+    timestamps.name = "timestamp"
+    return Split(X=X, y=y, last_observed=last, timestamps=timestamps, name=name)
+
+
+def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> WindowedData:
+    """Turn a feature frame into train/validation/test supervised splits."""
+    spec = spec or WindowSpec()
+    missing = [name for name in (*spec.features, spec.target) if name not in frame.columns]
+    if missing:
+        raise DataContractError(f"frame is missing required column(s): {missing}")
+    if frame.empty:
+        raise DataContractError("frame is empty")
+    if not isinstance(frame.index, pd.DatetimeIndex):
+        raise DataContractError("frame index must be a DatetimeIndex")
+
+    ordered = frame.sort_index()
+    if ordered.index.has_duplicates:
+        raise DataContractError("frame index contains duplicate timestamps")
+
+    n = len(ordered)
+    train_end = int(n * spec.train_fraction)
+    val_end = train_end + int(n * spec.val_fraction)
+    slices = {
+        "train": ordered.iloc[:train_end],
+        "val": ordered.iloc[train_end:val_end],
+        "test": ordered.iloc[val_end:],
+    }
+
+    needed = spec.window + spec.horizon
+    counts = {name: len(part) for name, part in slices.items()}
+    short = {name: count for name, count in counts.items() if count < needed}
+    if short:
+        raise DataContractError(
+            f"split(s) too short for window={spec.window}, horizon={spec.horizon}: {short} "
+            f"(total rows={n}; need at least {needed} per split — fetch a longer history)"
+        )
+
+    return WindowedData(
+        spec=spec,
+        feature_names=tuple(spec.features),
+        train=_split_frame(slices["train"], spec, "train"),
+        val=_split_frame(slices["val"], spec, "val"),
+        test=_split_frame(slices["test"], spec, "test"),
+        frame=ordered,
+    )

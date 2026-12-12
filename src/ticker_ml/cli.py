@@ -1,0 +1,247 @@
+"""Command-line interface for ticker-ml."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from . import __version__
+from .config import Config
+from .data.windows import DEFAULT_FEATURES, WindowSpec
+from .errors import TickerMLError
+from .metrics import Metrics
+from .models import MODEL_NAMES
+from .pipelines import prepare_dataset, run_demo, train_dataset
+from .render import metrics_block
+from .sources import available_sources, fetch_prices, fetch_signals
+from .train import TrainConfig
+
+MODEL_CHOICES = ", ".join(MODEL_NAMES)
+
+
+def _model_tuple(raw: str) -> tuple[str, ...]:
+    names = tuple(part.strip() for part in raw.split(",") if part.strip())
+    if not names:
+        raise argparse.ArgumentTypeError("at least one model name is required")
+    unknown = [name for name in names if name not in MODEL_NAMES]
+    if unknown:
+        raise argparse.ArgumentTypeError(f"unknown model(s) {unknown}; choose from {MODEL_CHOICES}")
+    return names
+
+
+def _features_tuple(raw: str) -> tuple[str, ...]:
+    names = tuple(part.strip() for part in raw.split(",") if part.strip())
+    if not names:
+        raise argparse.ArgumentTypeError("at least one feature name is required")
+    return names
+
+
+def _print_run(result) -> None:  # type: ignore[no-untyped-def]
+    print(f"run: {result.run_dir}")
+    print(f"model: {result.config.model}  parameters: {result.parameter_count}")
+    for split in ("train", "val", "test"):
+        print(f"\n{split}:")
+        print(metrics_block(result.metrics[split]))
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    result = run_demo(
+        length=args.length,
+        window=args.window,
+        epochs=args.epochs,
+        models=args.models,
+        seed=args.seed,
+        hidden=args.hidden,
+        filters=args.filters,
+        kernel=args.kernel,
+        out_dir=args.out,
+    )
+    print(f"runs: {result.run_root}")
+    print(f"samples: {args.length} steps, window {args.window}, seed {args.seed}")
+    print()
+    print(result.table)
+    print("\nskill > 0 beats the naive persistence forecast; <= 0 does not.")
+    return 0
+
+
+def cmd_fetch(args: argparse.Namespace) -> int:
+    result = fetch_prices(
+        args.ticker,
+        timeframe=args.timeframe,
+        start=args.start,
+        end=args.end,
+        out=args.out,
+    )
+    first = result.frame.index.min()
+    last = result.frame.index.max()
+    print(f"wrote {result.path} ({len(result.frame)} bars, {first} -> {last})")
+    return 0
+
+
+def cmd_signals(args: argparse.Namespace) -> int:
+    result = fetch_signals(
+        args.ticker,
+        start=args.start,
+        end=args.end,
+        granularity=args.granularity,
+        out=args.out,
+    )
+    print(f"wrote {result.path} ({len(result.frame)} vectors)")
+    return 0
+
+
+def cmd_train(args: argparse.Namespace) -> int:
+    spec = WindowSpec(
+        window=args.window,
+        horizon=args.horizon,
+        features=args.features,
+    )
+    data = prepare_dataset(
+        args.prices,
+        args.signals,
+        spec=spec,
+        frequency=args.frequency,
+    )
+    config = TrainConfig(
+        model=args.model,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        patience=args.patience,
+        seed=args.seed,
+        hidden=args.hidden,
+        filters=args.filters,
+        kernel=args.kernel,
+        device=args.device,
+    )
+    print(
+        f"dataset: {len(data.train)}/{len(data.val)}/{len(data.test)} train/val/test samples "
+        f"({len(data.frame)} bars, {len(data.feature_names)} features)"
+    )
+    result = train_dataset(data, config, out_dir=args.out, name=args.name)
+    _print_run(result)
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    run = Path(args.run)
+    metrics_path = run / "metrics.json"
+    if not metrics_path.is_file():
+        raise TickerMLError(f"{metrics_path} not found")
+    payload = json.loads(metrics_path.read_text())
+    print(f"run: {run}")
+    for split in ("train", "val", "test"):
+        if split in payload:
+            print(f"\n{split}:")
+            print(metrics_block(Metrics.from_dict(payload[split])))
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    config = Config.from_env()
+    sources = available_sources(config)
+    print(f"ticker-ml {__version__}")
+    print(f"python {sys.version.split()[0]}")
+    print(f"torch {torch.__version__}  cuda={torch.cuda.is_available()}")
+    print(f"numpy {np.__version__}")
+    print(f"data dir: {config.data_dir.resolve()} (exists={config.data_dir.is_dir()})")
+    print(f"runs dir: {config.runs_dir.resolve()} (exists={config.runs_dir.is_dir()})")
+    for name, path in sources.items():
+        print(f"{name}: {path or 'NOT FOUND'}")
+    print("\nthe default test suite is offline; `live` tests need both sources and the network.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ticker-ml",
+        description=(
+            "Week 9-inspired time-series forecasting: sliding windows, "
+            "dense/CNN/LSTM models, MAPE plus an honest naive baseline."
+        ),
+    )
+    parser.add_argument("--version", action="version", version=f"ticker-ml {__version__}")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    demo = sub.add_parser("demo", help="train all three models on the synthetic series (offline)")
+    demo.add_argument("--length", type=int, default=4000)
+    demo.add_argument("--window", type=int, default=45)
+    demo.add_argument("--epochs", type=int, default=10)
+    demo.add_argument("--models", type=_model_tuple, default=MODEL_NAMES)
+    demo.add_argument("--seed", type=int, default=42)
+    demo.add_argument("--hidden", type=int, default=64)
+    demo.add_argument("--filters", type=int, default=32)
+    demo.add_argument("--kernel", type=int, default=7)
+    demo.add_argument("--out", type=Path, default=None)
+    demo.set_defaults(func=cmd_demo)
+
+    fetch = sub.add_parser("fetch", help="fetch a canonical prices CSV via tickerkit")
+    fetch.add_argument("ticker")
+    fetch.add_argument("--timeframe", default="1h", help="tickerkit history interval (default 1h)")
+    fetch.add_argument("--start", default=None, help="ISO-8601 start (depth is what `start` buys)")
+    fetch.add_argument("--end", default=None, help="ISO-8601 end")
+    fetch.add_argument("--out", type=Path, default=None)
+    fetch.set_defaults(func=cmd_fetch)
+
+    signals = sub.add_parser(
+        "signals",
+        help="fetch canonical sentiment JSONL via ticker-news-signals history",
+    )
+    signals.add_argument("ticker")
+    signals.add_argument("--start", required=True, help="inclusive start date, e.g. 2026-01-01")
+    signals.add_argument("--end", required=True, help="inclusive end date")
+    signals.add_argument("--granularity", choices=("hour", "day"), default="hour")
+    signals.add_argument("--out", type=Path, default=None)
+    signals.set_defaults(func=cmd_signals)
+
+    train = sub.add_parser("train", help="train one model on canonical files")
+    train.add_argument("--prices", type=Path, required=True)
+    train.add_argument("--signals", type=Path, default=None)
+    train.add_argument("--model", choices=MODEL_NAMES, default="lstm")
+    train.add_argument("--window", type=int, default=45)
+    train.add_argument("--horizon", type=int, default=1)
+    train.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
+    train.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    train.add_argument("--epochs", type=int, default=30)
+    train.add_argument("--batch-size", type=int, default=64)
+    train.add_argument("--learning-rate", type=float, default=1e-3)
+    train.add_argument("--patience", type=int, default=5)
+    train.add_argument("--seed", type=int, default=42)
+    train.add_argument("--hidden", type=int, default=64)
+    train.add_argument("--filters", type=int, default=32)
+    train.add_argument("--kernel", type=int, default=7)
+    train.add_argument("--device", default="cpu")
+    train.add_argument("--out", type=Path, default=None)
+    train.add_argument("--name", default=None, help="run directory name under runs/")
+    train.set_defaults(func=cmd_train)
+
+    show = sub.add_parser("show", help="print a saved run's metrics")
+    show.add_argument("--run", type=Path, required=True)
+    show.set_defaults(func=cmd_show)
+
+    doctor = sub.add_parser("doctor", help="report versions, paths, and sibling CLIs")
+    doctor.set_defaults(func=cmd_doctor)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except (TickerMLError, ValueError, FileNotFoundError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:  # pragma: no cover
+        print("interrupted", file=sys.stderr)
+        return 130
+
+
+__all__ = ["build_parser", "main"]

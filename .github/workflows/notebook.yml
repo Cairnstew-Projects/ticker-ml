@@ -1,0 +1,28 @@
+name: Notebook smoke test
+
+# Executes notebooks/synthetic_lab.ipynb end-to-end. The notebook is fully
+# offline (synthetic data), so this is safe on a schedule — it catches rot in
+# the generated notebook without touching live feeds.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"  # Mondays 04:17 UTC
+
+jobs:
+  notebook:
+    name: validate notebooks/synthetic_lab.ipynb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: install torch (CPU wheel)
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: install (editable, dev extras)
+        run: pip install -e ".[dev]"
+      - name: rebuild the generated notebook
+        run: python tools/build_notebook.py
+      - name: execute the notebook
+        run: python tools/validate_notebook.py --timeout 900

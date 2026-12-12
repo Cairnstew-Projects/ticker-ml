@@ -1,0 +1,38 @@
+# Data contract
+
+Fetched data is local and git-ignored; these two files are the only interface
+between ticker-ml and its producers.
+
+## Prices — `<TICKER>_<timeframe>_prices.csv`
+
+Written by `ticker-ml fetch` (which calls `tickerkit <ticker> --history --json`).
+
+```csv
+timestamp,open,high,low,close,volume
+2026-12-01T00:00:00Z,3841.2,3850.0,3830.1,3845.5,120.4
+```
+
+- `timestamp` is ISO-8601 UTC (tickerkit's consensus bar open time).
+- `open`, `high`, `low`, `volume` may be blank when a source only published a
+  close. Missing values are **not** back-filled from `close`.
+- Rows are sorted and de-duplicated; a missing `close` row is dropped because it
+  cannot be a forecast target.
+
+## Signals — `<TICKER>_signals.jsonl`
+
+The canonical ticker-news-signals record, one object per line:
+
+```json
+{"ticker":"ETH_USD","timestamp":"2026-12-01T00:00:00Z","sentiment_score":0.12,"article_count":3,"novelty_flag":false}
+```
+
+- One record per non-empty UTC hour (the file is sparse).
+- `ticker-ml signals` uses `ticker-news-signals history` (Wayback archive). A
+  live timer can instead run `ticker-news-signals pull --append --output <file>`.
+
+## Joining
+
+`ticker_ml.data.align` floors both sides to the inferred bar spacing and
+left-joins. An hour without news gets `signals_missing = 1` and neutral values,
+so the model can learn to discount absent news instead of treating a fabricated
+zero as a confident neutral score.

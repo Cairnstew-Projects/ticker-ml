@@ -1,0 +1,75 @@
+# Architecture
+
+The pipeline is a straight line with two explicit seams:
+
+```
+tickerkit ──┐
+            ├─ fetch ── data/prices.csv ──┐
+ticker-news-signals ─┘                    ├─ align ── windows ── train ── metrics
+                data/signals.jsonl ───────┘
+```
+
+## 1. Sources (`ticker_ml/sources.py`)
+
+`tickerkit` and `ticker-news-signals` are commands, not imports. `fetch_prices`
+runs `tickerkit <ticker> --history --json` and parses the consensus candles;
+`fetch_signals` runs `ticker-news-signals history` and parses its NDJSON. Both
+write the canonical files and return the parsed frame plus the command that
+produced it. A missing binary raises `SourceUnavailableError` with an install
+hint.
+
+Why subprocesses: neither sibling is published as a Nix package, and importing
+them would make their dependency graphs (ccxt, gnews, ...) part of this
+project's graph. The file contract is the stable interface.
+
+## 2. Canonical files (`data/README.md`, `data/frames.py`)
+
+- prices: UTC-indexed `open,high,low,close,volume`; missing fields stay `NaN`.
+- signals: the five-field ticker-news-signals record.
+
+`load_*` validate the contract and raise `DataContractError`. `align` floors
+both sides to the inferred bar spacing, aggregates multiple signal vectors per
+bucket (mean sentiment, summed articles, any novelty), left-joins, and adds
+`close_return` plus `signals_missing`.
+
+## 3. Windows (`data/windows.py`)
+
+`WindowSpec` states the task: `window` steps in, `horizon` steps ahead, target,
+features, split fractions. `build_windows` slices the frame contiguously and
+runs the sliding window **inside each slice**. `Split` carries `X`, `y`,
+`last_observed` (the naive forecast), and the target timestamps.
+
+## 4. Scaling (`data/scale.py`)
+
+`Normalizer.fit(train.X, train.y)` stores per-feature mean/std and target
+mean/std. `inverse_y` returns predictions to price units before scoring. Nothing
+from validation or test enters the transform.
+
+## 5. Models (`models/`)
+
+`Forecaster` is an `nn.Module` mapping `(batch, window, features)` to
+`(batch,)`. `build_model` is the only registry. The three variants are
+deliberately separate files.
+
+## 6. Training (`train.py`)
+
+Adam + Huber loss (the lecture's choice), early stopping on validation loss,
+best-state restore, then one evaluation per split. A run directory holds
+`model.pt` (state dict + spec + normaliser), `metrics.json`, `history.json`, and
+`run.json` (versions, sample counts, parameter count).
+
+## 7. Presentation
+
+`render.py` formats metrics without importing pandas or torch. `cli.py` is thin:
+parse arguments, call a pipeline, print. `evaluate.py` reloads a checkpoint and
+predicts a split for the notebook and ad-hoc inspection.
+
+## Extension points
+
+| Want to add | Touch |
+|---|---|
+| A model | new `models/*.py`, `MODEL_NAMES`, `build_model`, shape test |
+| A feature | `align`, `WindowSpec.features`, `data/README.md`, an alignment test |
+| A metric | `metrics.Models` + `evaluate`; keep the naive baseline |
+| A data source | a new adapter in `sources.py` that writes the canonical file |
+| An RL environment | `docs/rl-roadmap.md`; reuse `WindowedData` |

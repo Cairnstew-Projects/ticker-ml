@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: lint + typecheck + offline tests
+    # Bot PR branches are created and validated by opencode-ci itself and are
+    # routinely deleted before a PR-triggered run can check them out.
+    if: ${{ !startsWith(github.head_ref || github.ref_name, 'opencode/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: install torch (CPU wheel)
+        # Install before the project so pip resolves the roughly 200 MB CPU
+        # wheel instead of the default CUDA build.
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: install (editable, dev extras)
+        run: pip install -e ".[dev]"
+      - name: ruff (lint + format)
+        run: |
+          ruff check src/ tests/ examples/ tools/
+          ruff format --check src/ tests/ examples/ tools/
+      - name: pyright (typecheck)
+        run: basedpyright src/ticker_ml
+      - name: offline test suite
+        # `live` tests reach tickerkit / ticker-news-signals and the network and
+        # are never part of CI.
+        run: python -m pytest -q -m "not live"
+
+  build:
+    name: build wheel + sdist
+    if: ${{ !startsWith(github.head_ref || github.ref_name, 'opencode/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: build
+        run: |
+          pip install build
+          python -m build
+      - name: upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
