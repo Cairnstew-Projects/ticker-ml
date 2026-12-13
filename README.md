@@ -135,10 +135,11 @@ GitHub Actions runs lint, typecheck, and the offline suite
 | `opencode-pr-review.yml` | PR opened/synchronised, or dispatched by bot workflows |
 
 Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
-warning). The OIDC client ids are copied from the sibling repos. The Console
-credential must be linked to this repository (or an `OPENCODE_API_KEY`
-repository secret added); until then the gate step is non-fatal and every paid
-step is skipped rather than failing the job.
+warning). Each job starts with a `Sign in to OpenCode` step that exchanges a
+short-lived GitHub OIDC token for an access token — no long-lived key is stored.
+The exchange tries the production credential first and the PR-review credential
+second; the client ids are OAuth identifiers, not secrets. The token lasts an
+hour, and every job is bounded well below that.
 
 ## Layout
 

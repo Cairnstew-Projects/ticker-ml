@@ -38,6 +38,39 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Sign in to OpenCode
+        # Exchange a short-lived GitHub OIDC token for an OpenCode access token.
+        # The token behaves like an API key for an hour; each job exchanges once.
+        env:
+          AUDIENCE: https://opencode.ai/console
+          # Try the production credential, then the PR-review credential. The
+          # client id is an OAuth identifier, not a secret.
+          CLIENT_IDS: "sk_b9a51638-33c7-4ab4-897a-e8a4c8b2a642 sk_c0de56de-bbfd-4b85-8c4f-ba743608575a"
+        run: |
+          set -euo pipefail
+          oidc=$(curl -sSf --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          token=""
+          for client_id in $CLIENT_IDS; do
+            if candidate=$(curl -sSf https://opencode.ai/console/auth/oauth/token \
+              -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+              -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+              -d client_id="$client_id" \
+              -d subject_token="$oidc" | jq -r '.access_token // empty'); then
+              if [ -n "$candidate" ]; then
+                token="$candidate"
+                echo "authenticated with ${client_id:0:12}…"
+                break
+              fi
+            fi
+          done
+          if [ -z "$token" ]; then
+            echo "::error::OpenCode OIDC exchange failed for every configured client id"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
+
       - name: Check usage budget
         id: gate
         # A missing/unlinked credential must skip paid work, not paint the
@@ -46,9 +79,8 @@ jobs:
         uses: Cairnstew/opencode-ci@v0.6.1
         with:
           command: gate
-          oidc: true
-          oidc-client-id: sk_8bb5b7cb-f772-4b85-a24a-d114974e9084
-          opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
+          oidc: false
+          opencode-api-key: ${{ env.OPENCODE_API_KEY }}
           exit-on: never
 
       - name: Report
