@@ -4,6 +4,10 @@ This milestone stops at supervised forecasting. The reinforcement-learning work
 from Week 10 should reuse the same data and splits rather than growing a second
 pipeline.
 
+The scanner ([`scanner.md`](scanner.md)) is the intended source of the universe:
+run `ticker-ml scan --as-of <fold start>` at each walk-forward boundary so the
+shortlist itself only sees bars available at that point.
+
 ## The interface to build on
 
 `ticker_ml.data.windows.WindowedData` already gives a chronological split:

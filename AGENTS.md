@@ -21,7 +21,9 @@ python tools/validate_notebook.py
 ```
 
 `just check` runs lint + typecheck + tests. `nix flake check` runs the
-sandboxed ruff and offline tests (slow training is deselected there).
+sandboxed ruff and offline tests (slow training is deselected there). The
+scanner has no training step: `ticker-ml scan` is also available as
+`just scan ...`.
 
 ## Invariants — do not weaken them
 
@@ -44,6 +46,10 @@ sandboxed ruff and offline tests (slow training is deselected there).
 7. **Protected automation.** `.github/`, `.opencode-ci.json`, `prompts/`, and
    `opencode.json` are restored by opencode-ci before it commits. Do not edit
    them to relax checks.
+8. **The scanner is triage, not a signal.** `ticker_ml.scanner` ranks candidates
+   with in-sample descriptive statistics. Keep every component bounded and
+   monotone, keep weights summing to 1, honour `as_of`, and never describe a
+   score as a forecast or a trade recommendation.
 
 ## Data contract
 

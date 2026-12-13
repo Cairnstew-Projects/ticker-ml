@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,7 @@ from .metrics import Metrics
 from .models import MODEL_NAMES
 from .pipelines import prepare_dataset, run_demo, train_dataset
 from .render import metrics_block
+from .scanner import WEIGHT_PRESETS, ScanSpec, run_scan, ticker_inputs, weights_for
 from .sources import available_sources, fetch_prices, fetch_signals
 from .train import TrainConfig
 
@@ -129,6 +131,45 @@ def cmd_train(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_scan(args: argparse.Namespace) -> int:
+    config = Config.from_env()
+    if args.data_dir is not None:
+        config = replace(config, data_dir=Path(args.data_dir))
+    spec = ScanSpec(
+        lookback=args.lookback,
+        min_bars=args.min_bars,
+        reference_bars=args.reference_bars,
+        timeframe=args.timeframe,
+        frequency=args.frequency,
+        weights=weights_for(args.preset),
+        min_dollar_volume=args.min_liquidity,
+        top=args.top,
+    )
+    inputs = (
+        ticker_inputs(list(args.tickers), timeframe=args.timeframe, config=config)
+        if args.tickers
+        else None
+    )
+    result = run_scan(
+        inputs,
+        spec=spec,
+        data_dir=config.data_dir,
+        out_dir=args.out,
+        as_of=args.as_of,
+        config=config,
+    )
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+        return 0
+    print(
+        f"scan: {len(result.ranks)} ticker(s), {result.spec.timeframe} bars, "
+        f"lookback {result.spec.lookback}, {len(result.errors)} error(s)"
+    )
+    print(result.table)
+    print(f"\nrun: {result.run_dir}")
+    return 0
+
+
 def cmd_show(args: argparse.Namespace) -> int:
     run = Path(args.run)
     metrics_path = run / "metrics.json"
@@ -220,6 +261,53 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--out", type=Path, default=None)
     train.add_argument("--name", default=None, help="run directory name under runs/")
     train.set_defaults(func=cmd_train)
+
+    scan = sub.add_parser(
+        "scan",
+        help="rank a universe of tickers by a transparent tradeability score",
+    )
+    scan.add_argument("tickers", nargs="*", help="explicit tickers; omit to scan --data-dir")
+    scan.add_argument(
+        "--timeframe", default="1h", help="bar timeframe used for discovery (default 1h)"
+    )
+    scan.add_argument(
+        "--data-dir", type=Path, default=None, help="canonical files (default: env/config)"
+    )
+    scan.add_argument(
+        "--lookback", type=int, default=168, help="trailing bars per feature (default 168)"
+    )
+    scan.add_argument("--min-bars", type=int, default=200, help="eligibility floor (default 200)")
+    scan.add_argument(
+        "--reference-bars", type=int, default=720, help="bars for full quality credit"
+    )
+    scan.add_argument(
+        "--preset",
+        choices=tuple(WEIGHT_PRESETS),
+        default="balanced",
+        help="component weighting preset (default balanced)",
+    )
+    scan.add_argument(
+        "--min-liquidity",
+        type=float,
+        default=None,
+        metavar="USD",
+        help="drop tickers whose median dollar volume is below this floor",
+    )
+    scan.add_argument(
+        "--top",
+        type=int,
+        default=None,
+        help="show only the best N rows (files keep the full ranking)",
+    )
+    scan.add_argument("--as-of", default=None, help="ignore bars after this ISO-8601 timestamp")
+    scan.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    scan.add_argument(
+        "--json", action="store_true", help="print the full payload instead of the table"
+    )
+    scan.add_argument(
+        "--out", type=Path, default=None, help="scan directory (default: runs/scans/...)"
+    )
+    scan.set_defaults(func=cmd_scan)
 
     show = sub.add_parser("show", help="print a saved run's metrics")
     show.add_argument("--run", type=Path, required=True)

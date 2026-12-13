@@ -1,0 +1,386 @@
+"""Universe discovery and the scan orchestration.
+
+The scanner is a triage pass: load each ticker's canonical files, align them
+with the same code path the trainer uses, summarise a trailing lookback, score
+the summary, and rank. It never trains a model and never touches a future bar
+when ``as_of`` is set.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ..config import Config, slugify_ticker, utc_stamp
+from ..data.frames import align, load_prices, load_signals
+from ..errors import DataContractError, TickerMLError
+from .features import TickerFeatures, compute_features
+from .render import scan_table
+from .score import ScoreComponents, ScoreWeights, score_features
+
+
+@dataclass(frozen=True, slots=True)
+class TickerInput:
+    """The canonical files for one candidate."""
+
+    label: str
+    prices: Path
+    signals: Path | None = None
+    ticker: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "ticker": self.ticker,
+            "prices": str(self.prices),
+            "signals": str(self.signals) if self.signals is not None else None,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ScanSpec:
+    """What to measure and how to weigh it."""
+
+    lookback: int = 168
+    min_bars: int = 200
+    reference_bars: int = 720
+    timeframe: str = "1h"
+    frequency: str | None = None
+    weights: ScoreWeights = field(default_factory=ScoreWeights)
+    min_dollar_volume: float | None = None
+    top: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.lookback < 2:
+            raise ValueError("lookback must be at least 2")
+        if self.min_bars < self.lookback:
+            raise ValueError("min_bars must be at least lookback")
+        if self.reference_bars < self.min_bars:
+            raise ValueError("reference_bars must be at least min_bars")
+        if not self.timeframe.strip():
+            raise ValueError("timeframe must not be empty")
+        if self.min_dollar_volume is not None and self.min_dollar_volume < 0:
+            raise ValueError("min_dollar_volume must be non-negative")
+        if self.top is not None and self.top < 1:
+            raise ValueError("top must be at least 1")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "lookback": self.lookback,
+            "min_bars": self.min_bars,
+            "reference_bars": self.reference_bars,
+            "timeframe": self.timeframe,
+            "frequency": self.frequency,
+            "min_dollar_volume": self.min_dollar_volume,
+            "top": self.top,
+            "weights": self.weights.to_dict(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TickerRank:
+    """One scored candidate."""
+
+    label: str
+    eligible: bool
+    reasons: tuple[str, ...]
+    score: ScoreComponents
+    features: TickerFeatures
+    prices: Path | None = None
+    signals: Path | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "eligible": self.eligible,
+            "reasons": list(self.reasons),
+            "score": self.score.to_dict(),
+            "features": self.features.to_dict(),
+            "prices": str(self.prices) if self.prices is not None else None,
+            "signals": str(self.signals) if self.signals is not None else None,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ScanError:
+    label: str
+    message: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {"label": self.label, "message": self.message}
+
+
+@dataclass(frozen=True, slots=True)
+class ScanResult:
+    spec: ScanSpec
+    ranks: tuple[TickerRank, ...]
+    errors: tuple[ScanError, ...]
+    table: str
+    run_dir: Path
+    created_at: str
+
+    @property
+    def eligible(self) -> tuple[TickerRank, ...]:
+        return tuple(rank for rank in self.ranks if rank.eligible)
+
+    @property
+    def best(self) -> TickerRank | None:
+        return self.ranks[0] if self.ranks else None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "created_at": self.created_at,
+            "spec": self.spec.to_dict(),
+            "universe": len(self.ranks) + len(self.errors),
+            "scanned": len(self.ranks),
+            "eligible": len(self.eligible),
+            "ranking": [rank.to_dict() for rank in self.ranks],
+            "errors": [error.to_dict() for error in self.errors],
+        }
+
+
+def _check_timeframe(timeframe: str) -> str:
+    cleaned = timeframe.strip().lower()
+    if not cleaned or "/" in cleaned or cleaned in {".", ".."}:
+        raise DataContractError(f"invalid timeframe {timeframe!r}")
+    return cleaned
+
+
+def discover_tickers(data_dir: str | Path, timeframe: str = "1h") -> tuple[TickerInput, ...]:
+    """Find ``<LABEL>_<timeframe>_prices.csv`` files and their sibling signals."""
+    folder = Path(data_dir)
+    if not folder.is_dir():
+        raise DataContractError(f"data directory not found: {folder}")
+    suffix = f"_{_check_timeframe(timeframe)}_prices.csv"
+    candidates: list[TickerInput] = []
+    for path in sorted(folder.glob(f"*{suffix}")):
+        label = path.name[: -len(suffix)]
+        if not label:
+            continue
+        signals = folder / f"{label}_signals.jsonl"
+        candidates.append(
+            TickerInput(
+                label=label,
+                prices=path,
+                signals=signals if signals.is_file() else None,
+            )
+        )
+    return tuple(candidates)
+
+
+def ticker_inputs(
+    tickers: list[str] | tuple[str, ...],
+    *,
+    timeframe: str,
+    config: Config | None = None,
+) -> tuple[TickerInput, ...]:
+    """Build canonical paths for explicitly named tickers."""
+    config = config or Config.from_env()
+    cleaned = _check_timeframe(timeframe)
+    seen: set[str] = set()
+    inputs: list[TickerInput] = []
+    for ticker in tickers:
+        label = slugify_ticker(ticker)
+        if label in seen:
+            continue
+        seen.add(label)
+        signals = config.signals_path(ticker)
+        inputs.append(
+            TickerInput(
+                label=label,
+                prices=config.prices_path(ticker, cleaned),
+                signals=signals if signals.is_file() else None,
+                ticker=ticker,
+            )
+        )
+    return tuple(inputs)
+
+
+def _as_of_frame(frame: pd.DataFrame, as_of: pd.Timestamp | str | None) -> pd.DataFrame:
+    if as_of is None:
+        return frame
+    stamp = pd.Timestamp(as_of)
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize("UTC")
+    cut = frame.loc[frame.index <= stamp.tz_convert("UTC")]
+    if cut.empty:
+        raise DataContractError(f"no bars at or before as_of={stamp.isoformat()}")
+    return cut
+
+
+def _eligibility(features: TickerFeatures, spec: ScanSpec) -> tuple[str, ...]:
+    reasons: list[str] = []
+    if features.bars < spec.min_bars:
+        reasons.append(f"only {features.bars} bars (need {spec.min_bars})")
+    if not np.isfinite(features.last_close) or features.last_close <= 0:
+        reasons.append("last close is not a positive price")
+    if spec.min_dollar_volume is not None:
+        volume = features.median_dollar_volume
+        if not np.isfinite(volume):
+            reasons.append("liquidity floor set but volume is unavailable")
+        elif volume < spec.min_dollar_volume:
+            reasons.append(
+                f"median dollar volume {volume:.0f} below floor {spec.min_dollar_volume:.0f}"
+            )
+    return tuple(reasons)
+
+
+def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | None) -> TickerRank:
+    if not item.prices.is_file():
+        raise DataContractError(f"{item.label}: prices file not found: {item.prices}")
+    prices = load_prices(item.prices)
+    signals = None
+    if item.signals is not None and item.signals.is_file():
+        signals = load_signals(item.signals)
+    frame = _as_of_frame(align(prices, signals, frequency=spec.frequency), as_of)
+    features = compute_features(frame, label=item.label, lookback=spec.lookback)
+    components = score_features(features, spec.weights, reference_bars=spec.reference_bars)
+    reasons = _eligibility(features, spec)
+    return TickerRank(
+        label=item.label,
+        eligible=not reasons,
+        reasons=reasons,
+        score=components,
+        features=features,
+        prices=item.prices,
+        signals=item.signals,
+    )
+
+
+def _csv_number(value: float) -> str:
+    """CSV-friendly number: NaN becomes an empty cell, not the string ``nan``."""
+    if not np.isfinite(value):
+        return ""
+    return repr(float(value))
+
+
+def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
+    columns = [
+        "rank",
+        "label",
+        "eligible",
+        "score",
+        "reasons",
+        "liquidity",
+        "movement",
+        "trend",
+        "structure",
+        "news",
+        "quality",
+        "bars",
+        "last_close",
+        "median_dollar_volume",
+        "realized_vol_pct",
+        "trend_pct",
+        "autocorrelation",
+        "max_drawdown_pct",
+        "news_coverage",
+        "sentiment_mean",
+        "sentiment_intensity",
+        "ohlc_completeness",
+    ]
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns)
+        writer.writeheader()
+        for position, rank in enumerate(ranks, start=1):
+            features = rank.features
+            writer.writerow(
+                {
+                    "rank": position,
+                    "label": rank.label,
+                    "eligible": rank.eligible,
+                    "score": f"{rank.score.total:.2f}",
+                    "reasons": "; ".join(rank.reasons),
+                    "liquidity": f"{rank.score.liquidity:.3f}",
+                    "movement": f"{rank.score.movement:.3f}",
+                    "trend": f"{rank.score.trend:.3f}",
+                    "structure": f"{rank.score.structure:.3f}",
+                    "news": f"{rank.score.news:.3f}",
+                    "quality": f"{rank.score.quality:.3f}",
+                    "bars": features.bars,
+                    "last_close": _csv_number(features.last_close),
+                    "median_dollar_volume": _csv_number(features.median_dollar_volume),
+                    "realized_vol_pct": _csv_number(features.realized_vol_pct),
+                    "trend_pct": _csv_number(features.trend_pct),
+                    "autocorrelation": _csv_number(features.autocorrelation),
+                    "max_drawdown_pct": _csv_number(features.max_drawdown_pct),
+                    "news_coverage": _csv_number(features.news_coverage),
+                    "sentiment_mean": _csv_number(features.sentiment_mean),
+                    "sentiment_intensity": _csv_number(features.sentiment_intensity),
+                    "ohlc_completeness": _csv_number(features.ohlc_completeness),
+                }
+            )
+
+
+def run_scan(
+    inputs: tuple[TickerInput, ...] | None = None,
+    *,
+    spec: ScanSpec | None = None,
+    data_dir: str | Path | None = None,
+    out_dir: str | Path | None = None,
+    as_of: pd.Timestamp | str | None = None,
+    config: Config | None = None,
+) -> ScanResult:
+    """Scan a universe and write ``scan.json`` + ``ranking.csv``.
+
+    ``inputs=None`` discovers canonical files under ``data_dir`` (or the
+    configured data directory). A bad file is recorded in ``errors`` and does
+    not abort the rest of the scan.
+    """
+    spec = spec or ScanSpec()
+    config = config or Config.from_env()
+    folder = Path(data_dir) if data_dir is not None else config.data_dir
+    items = inputs if inputs is not None else discover_tickers(folder, spec.timeframe)
+    if not items:
+        raise TickerMLError(
+            f"no canonical prices files found in {folder} for timeframe {spec.timeframe!r}; "
+            "run `ticker-ml fetch` first or pass tickers explicitly"
+        )
+
+    ranks: list[TickerRank] = []
+    errors: list[ScanError] = []
+    for item in items:
+        try:
+            ranks.append(_scan_one(item, spec, as_of))
+        except (DataContractError, ValueError) as exc:
+            errors.append(ScanError(label=item.label, message=str(exc)))
+
+    ranks.sort(key=lambda rank: (not rank.eligible, -rank.score.total, rank.label))
+    ordered = tuple(ranks)
+    shown = ordered[: spec.top] if spec.top is not None else ordered
+
+    run_dir = (
+        Path(out_dir) if out_dir is not None else config.runs_dir / "scans" / f"scan-{utc_stamp()}"
+    )
+    run_dir.mkdir(parents=True, exist_ok=True)
+    created_at = datetime.now(UTC).isoformat()
+    result = ScanResult(
+        spec=spec,
+        ranks=ordered,
+        errors=tuple(errors),
+        table=scan_table(shown, spec, tuple(errors)),
+        run_dir=run_dir,
+        created_at=created_at,
+    )
+    (run_dir / "scan.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    _write_csv(ordered, run_dir / "ranking.csv")
+    return result
+
+
+__all__ = [
+    "ScanError",
+    "ScanResult",
+    "ScanSpec",
+    "TickerInput",
+    "TickerRank",
+    "discover_tickers",
+    "run_scan",
+    "ticker_inputs",
+]

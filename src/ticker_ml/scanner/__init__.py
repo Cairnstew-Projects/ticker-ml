@@ -1,0 +1,48 @@
+"""Candidate scanner: rank a universe of tickers for closer study.
+
+A scan is descriptive triage, not a forecast. It reads the same canonical files
+the trainer reads, summarises a trailing lookback, and ranks tickers by a
+transparent weighted score so the next forecasting or RL run starts from a
+defensible shortlist instead of the whole universe.
+"""
+
+from __future__ import annotations
+
+from .features import TickerFeatures, compute_features
+from .scan import (
+    ScanError,
+    ScanResult,
+    ScanSpec,
+    TickerInput,
+    TickerRank,
+    discover_tickers,
+    run_scan,
+    ticker_inputs,
+)
+from .score import (
+    DEFAULT_REFERENCE_BARS,
+    WEIGHT_PRESETS,
+    ScoreComponents,
+    ScoreWeights,
+    score_features,
+    weights_for,
+)
+
+__all__ = [
+    "DEFAULT_REFERENCE_BARS",
+    "WEIGHT_PRESETS",
+    "ScanError",
+    "ScanResult",
+    "ScanSpec",
+    "ScoreComponents",
+    "ScoreWeights",
+    "TickerFeatures",
+    "TickerInput",
+    "TickerRank",
+    "compute_features",
+    "discover_tickers",
+    "run_scan",
+    "score_features",
+    "ticker_inputs",
+    "weights_for",
+]

@@ -45,6 +45,9 @@ signals *ARGS:
 train *ARGS:
     nix develop --command ticker-ml train {{ARGS}}
 
+scan *ARGS:
+    nix develop --command python -m ticker_ml scan {{ARGS}}
+
 show *ARGS:
     nix develop --command ticker-ml show {{ARGS}}
 

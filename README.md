@@ -106,6 +106,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml fetch TICKER` | write a canonical prices CSV via tickerkit history |
 | `ticker-ml signals TICKER` | write canonical sentiment JSONL via ticker-news-signals |
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
+| `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
@@ -119,6 +120,29 @@ ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn
 The default feature set is `close,close_return,sentiment_score,article_count,
 novelty_flag,signals_missing`. Hours with no news carry `signals_missing=1` plus
 neutral values, so an absent signal is visible rather than a fake confident zero.
+
+## Scanner
+
+`ticker-ml scan` is the triage step before training: it discovers the canonical
+files already in `data/`, joins each ticker's sibling signals, and ranks the
+universe by six transparent components (liquidity, movement, trend, structure,
+news flow, data quality).
+
+```bash
+ticker-ml scan --data-dir data --timeframe 1h
+ticker-ml scan BTC/USD ETH/USD --preset momentum --top 2
+ticker-ml scan --data-dir data --as-of 2026-12-01 --json
+```
+
+Each run writes `runs/scans/scan-<stamp>/scan.json` and `ranking.csv` with the
+raw features, component scores, skip reasons, and per-file errors. Eligible
+tickers sort first; `--top N` limits the printed rows only (the files keep the
+full ranking). `--as-of` truncates the frame before any feature is computed,
+which is what makes a point-in-time shortlist honest.
+
+The score is a ranking heuristic, not a forecast or a trade recommendation, and
+the features are in-sample over the lookback. The formulas, weight presets, and
+caveats are in [`docs/scanner.md`](docs/scanner.md).
 
 ### Automation
 
@@ -148,6 +172,7 @@ src/ticker_ml/
   config.py       environment + paths
   sources.py      subprocess seam: tickerkit and ticker-news-signals
   data/           canonical files, alignment, scaling, sliding windows
+  scanner/        universe discovery, features, scoring, ranking
   models/         dense / cnn / lstm, one concept per module
   metrics.py      MAE, RMSE, MAPE, sMAPE, naive skill, direction
   train.py        training loop, early stopping, checkpoints
@@ -155,9 +180,9 @@ src/ticker_ml/
   pipelines.py    demo / dataset composition used by CLI and notebook
   cli.py          argparse surface
 examples/         synthetic benchmark, crypto training, data inspection
-tests/            offline suite (68 tests)
+tests/            offline suite (82 tests)
 notebooks/        generated Week 9 lab notebook
-docs/             architecture and the Week 10 RL seam
+docs/             architecture, scanner formulas, and the Week 10 RL seam
 prompts/          opencode-ci feature prompt
 ```
 

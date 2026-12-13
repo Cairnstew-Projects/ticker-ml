@@ -7,6 +7,7 @@ tickerkit ──┐
             ├─ fetch ── data/prices.csv ──┐
 ticker-news-signals ─┘                    ├─ align ── windows ── train ── metrics
                 data/signals.jsonl ───────┘
+                                          └─ align ── scan ── ranked shortlist
 ```
 
 ## 1. Sources (`ticker_ml/sources.py`)
@@ -64,6 +65,19 @@ best-state restore, then one evaluation per split. A run directory holds
 parse arguments, call a pipeline, print. `evaluate.py` reloads a checkpoint and
 predicts a split for the notebook and ad-hoc inspection.
 
+## 8. Scanner (`scanner/`)
+
+`scan` is a second consumer of the aligned frame, not a second data path. It
+discovers canonical prices files, loads each through `load_prices` /
+`load_signals` / `align`, optionally truncates at `--as-of`, and summarises the
+trailing `lookback` in `features.py`. `score.py` applies six bounded transforms
+and a validated weight vector; `scan.py` applies the eligibility gates, sorts,
+and writes `scan.json` + `ranking.csv`. `scanner/render.py` owns the table.
+
+The two seams that matter: the score is a triage heuristic (not a forecast) and
+it is computed only from bars at or before the scan time. See
+[`scanner.md`](scanner.md) for the formulas and the presets.
+
 ## Extension points
 
 | Want to add | Touch |
@@ -71,5 +85,6 @@ predicts a split for the notebook and ad-hoc inspection.
 | A model | new `models/*.py`, `MODEL_NAMES`, `build_model`, shape test |
 | A feature | `align`, `WindowSpec.features`, `data/README.md`, an alignment test |
 | A metric | `metrics.Models` + `evaluate`; keep the naive baseline |
+| A scanner component | `scanner/features.py` + `scanner/score.py`; keep weights summing to 1 |
 | A data source | a new adapter in `sources.py` that writes the canonical file |
 | An RL environment | `docs/rl-roadmap.md`; reuse `WindowedData` |
