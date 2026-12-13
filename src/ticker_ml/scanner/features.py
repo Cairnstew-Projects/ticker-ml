@@ -113,7 +113,9 @@ def compute_features(
     dollar_volume = (window["close"] * volume).replace([np.inf, -np.inf], np.nan)
     priced_volume = dollar_volume.dropna()
     median_dollar_volume = (
-        _finite(float(priced_volume.median())) if not priced_volume.empty else float("nan")
+        _finite(float(np.median(priced_volume.to_numpy(dtype="float64"))))
+        if not priced_volume.empty
+        else float("nan")
     )
     if not np.isfinite(median_dollar_volume):
         warnings.append("volume unavailable; liquidity scores 0")
