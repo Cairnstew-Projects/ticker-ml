@@ -27,6 +27,11 @@ concurrency:
 
 jobs:
   watch:
+    # Upstream tracking needs an App installation: the poller requires both
+    # GH_TOKEN and UPSTREAM_TOKEN, and only an App can file or restart across
+    # repositories. Without credentials this schedule is a green no-op rather
+    # than a failure on a mode that cannot work here yet.
+    if: vars.OPENCODE_CI_APP_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -36,10 +41,6 @@ jobs:
 
       - name: Mint upstream App token
         id: app
-        # Optional: without an App installation the poller still runs in
-        # `propose` mode on GITHUB_TOKEN. Minting unconditionally made every
-        # scheduled run fail with "appId option is required".
-        if: vars.OPENCODE_CI_APP_ID != ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.OPENCODE_CI_APP_ID }}
