@@ -36,6 +36,10 @@ jobs:
 
       - name: Mint upstream App token
         id: app
+        # Optional: without an App installation the poller still runs in
+        # `propose` mode on GITHUB_TOKEN. Minting unconditionally made every
+        # scheduled run fail with "appId option is required".
+        if: vars.OPENCODE_CI_APP_ID != ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ vars.OPENCODE_CI_APP_ID }}
