@@ -306,6 +306,18 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Mint push token
+        id: app_push
+        # Scoped to this repository: the upstream token above is minted across
+        # OPENCODE_UPSTREAM_REPOS and must not be reused for the push.
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.OPENCODE_CI_APP_ID }}
+          private-key: ${{ secrets.OPENCODE_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Push fix, open pull request, and merge
         id: pr
         if: >-
@@ -314,7 +326,10 @@ jobs:
           steps.verdict.outputs.verdict == 'actionable' &&
           steps.changes.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.OPENCODE_CI_PR_TOKEN || secrets.GITHUB_TOKEN }}
+          # A GITHUB_TOKEN push opens a github-actions[bot] PR, which GitHub
+          # holds for approval: CI never runs on it. The App token carries
+          # contents:write, so the PR is not held. Falls back when unset.
+          GH_TOKEN: ${{ secrets.OPENCODE_CI_PR_TOKEN || steps.app_push.outputs.token || secrets.GITHUB_TOKEN }}
           ISSUE: ${{ steps.ctx.outputs.issue }}
           TITLE: ${{ steps.issue.outputs.title }}
           MODEL: ${{ steps.run.outputs.model }}
