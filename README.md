@@ -153,10 +153,20 @@ GitHub Actions runs lint, typecheck, and the offline suite
 | Workflow | Trigger |
 |---|---|
 | `opencode-gate.yml` | push to `main`, manual — budget check only |
-| `opencode-feature.yml` | daily — recommend and implement one small feature PR |
-| `opencode-harden.yml` | every other day — harden + verify PR |
 | `opencode-issue.yml` | issues / `opencode-fix` label / manual |
 | `opencode-pr-review.yml` | PR opened/synchronised, or dispatched by bot workflows |
+
+Feature and harden PRs are **not** opened from this repository. They come from
+the central runner in [`Cairnstew/opencode-ci`](https://github.com/Cairnstew/opencode-ci)
+(`network.targets`), which holds one App installation token for every
+repository it maintains. That matters: a PR opened with `GITHUB_TOKEN` is
+attributed to `github-actions[bot]`, which has no write access, so GitHub holds
+its `pull_request` runs for approval and CI never runs on it. An App token
+carries `contents: write`, so the checks below run on the PR normally.
+
+The upstream watcher stays scheduled but is skipped here: that poller needs an
+App installation (`GH_TOKEN` + `UPSTREAM_TOKEN`) which this repository does not
+have yet, so without the guard every 30-minute run failed.
 
 Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
 warning). Each job starts with a `Sign in to OpenCode` step that exchanges a
