@@ -154,32 +154,33 @@ caveats are in [`docs/scanner.md`](docs/scanner.md).
 
 GitHub Actions runs lint, typecheck, and the offline suite
 (`.github/workflows/ci.yml`) and executes the notebook on a schedule. Headless
-[opencode-ci](https://github.com/Cairnstew/opencode-ci) jobs cover:
+[opencode-ci](https://github.com/Cairnstew/opencode-ci) automation is applied
+by one caller, `.github/workflows/opencode-ci.yml`, which invokes the reusable
+`opencode-defaults.yml` and covers:
 
-| Workflow | Trigger |
+| Builtin | Trigger |
 |---|---|
-| `opencode-gate.yml` | push to `main`, manual — budget check only |
-| `opencode-issue.yml` | issues / `opencode-fix` label / manual |
-| `opencode-pr-review.yml` | PR opened/synchronised, or dispatched by bot workflows |
+| implement (`feature` template) | daily — recommend and implement one small feature PR |
+| harden + verify | daily on the anchored every-other-day cadence — harden + verify PR |
+| docs | daily on Wednesdays UTC — documentation drift PR |
+| failure sweep + `ci-review` | daily — file/update CI failure issues, budget-gated review |
+| issue fix/triage | issues / `opencode-fix` label / manual |
+| PR review | PR opened/synchronised, or dispatched by bot workflows |
+| upstream watcher | every 30 minutes — poll filed upstream issues |
+| gate | push to `main`, manual — budget check only |
 
-Feature and harden PRs are **not** opened from this repository. They come from
-the central runner in [`Cairnstew/opencode-ci`](https://github.com/Cairnstew/opencode-ci)
-(`network.targets`), which holds one App installation token for every
-repository it maintains. That matters: a PR opened with `GITHUB_TOKEN` is
-attributed to `github-actions[bot]`, which has no write access, so GitHub holds
-its `pull_request` runs for approval and CI never runs on it. An App token
-carries `contents: write`, so the checks below run on the PR normally.
-
-The upstream watcher stays scheduled but is skipped here: that poller needs an
-App installation (`GH_TOKEN` + `UPSTREAM_TOKEN`) which this repository does not
-have yet, so without the guard every 30-minute run failed.
+Schedules (UTC): daily `37 20 * * *`, watcher `19,49 * * * *`, harden anchor
+`2026-12-12`. The slots are spread against the other opencode-ci repositories.
+`sweep`, `triage`, `review`, and `fix-ci` (manual task) are available as
+dispatch tasks; `sweep` stays disabled here because it needs the control
+repository's App token.
 
 Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
-warning). Each job starts with a `Sign in to OpenCode` step that exchanges a
-short-lived GitHub OIDC token for an access token — no long-lived key is stored.
-The exchange tries the production credential first and the PR-review credential
-second; the client ids are OAuth identifiers, not secrets. The token lasts an
-hour, and every job is bounded well below that.
+warning). Auth is GitHub OIDC: the caller passes the production credential and
+the PR-review credential (`pr-review` environment) as client ids — OAuth
+identifiers, not secrets — and the action exchanges a short-lived GitHub OIDC
+token for a one-hour OpenCode access token. No long-lived key is stored, and
+every job is bounded well below the token lifetime.
 
 ## Layout
 
