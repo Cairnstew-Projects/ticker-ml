@@ -8,6 +8,19 @@ defensible shortlist instead of the whole universe.
 
 from __future__ import annotations
 
+from .compare import (
+    RankChange,
+    RankSnapshot,
+    ScanComparison,
+    ScanSnapshot,
+    compare_scans,
+)
+from .diversify import (
+    CorrelationExclusion,
+    ShortlistSelection,
+    return_correlation,
+    select_shortlist,
+)
 from .features import TickerFeatures, compute_features
 from .scan import (
     ScanError,
@@ -23,6 +36,7 @@ from .score import (
     DEFAULT_REFERENCE_BARS,
     WEIGHT_PRESETS,
     ScoreComponents,
+    ScoreStability,
     ScoreWeights,
     score_features,
     weights_for,
@@ -31,18 +45,28 @@ from .score import (
 __all__ = [
     "DEFAULT_REFERENCE_BARS",
     "WEIGHT_PRESETS",
+    "CorrelationExclusion",
+    "RankChange",
+    "RankSnapshot",
+    "ScanComparison",
     "ScanError",
     "ScanResult",
+    "ScanSnapshot",
     "ScanSpec",
     "ScoreComponents",
+    "ScoreStability",
     "ScoreWeights",
+    "ShortlistSelection",
     "TickerFeatures",
     "TickerInput",
     "TickerRank",
+    "compare_scans",
     "compute_features",
     "discover_tickers",
+    "return_correlation",
     "run_scan",
     "score_features",
+    "select_shortlist",
     "ticker_inputs",
     "weights_for",
 ]

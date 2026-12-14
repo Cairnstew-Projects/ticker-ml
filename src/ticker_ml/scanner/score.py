@@ -103,6 +103,33 @@ class ScoreComponents:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class ScoreStability:
+    """Score spread over several non-overlapping trailing lookback windows.
+
+    Each window is scored independently with the same weights and transforms.
+    A high standard deviation means the rank came from one lucky window, not a
+    persistent shape.
+    """
+
+    windows: int
+    scores: tuple[float, ...]
+    mean: float
+    std: float
+    minimum: float
+    maximum: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "windows": self.windows,
+            "scores": list(self.scores),
+            "mean": self.mean,
+            "std": self.std,
+            "minimum": self.minimum,
+            "maximum": self.maximum,
+        }
+
+
 DEFAULT_REFERENCE_BARS = 720
 
 
@@ -150,6 +177,7 @@ __all__ = [
     "SCORE_KEYS",
     "WEIGHT_PRESETS",
     "ScoreComponents",
+    "ScoreStability",
     "ScoreWeights",
     "score_features",
     "weights_for",

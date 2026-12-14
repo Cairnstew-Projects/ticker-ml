@@ -135,10 +135,16 @@ ticker-ml scan --data-dir data --as-of 2026-12-01 --json
 ```
 
 Each run writes `runs/scans/scan-<stamp>/scan.json` and `ranking.csv` with the
-raw features, component scores, skip reasons, and per-file errors. Eligible
-tickers sort first; `--top N` limits the printed rows only (the files keep the
-full ranking). `--as-of` truncates the frame before any feature is computed,
-which is what makes a point-in-time shortlist honest.
+raw features, component scores, skip reasons, and per-file errors, plus
+`shortlist.json` / `shortlist.txt`. Eligible tickers sort first; `--top N`
+limits the printed rows only (the files keep the full ranking). `--as-of`
+truncates the frame before any feature is computed, which is what makes a
+point-in-time shortlist honest.
+
+Extra scanner flags: `--max-stale 36h` gates stale files, `--shortlist N` and
+`--max-correlation 0.7` produce a correlation-aware shortlist, `--windows N`
+reports score stability across N trailing windows, and
+`ticker-ml scan-diff <before> <after>` compares two saved scans.
 
 The score is a ranking heuristic, not a forecast or a trade recommendation, and
 the features are in-sample over the lookback. The formulas, weight presets, and

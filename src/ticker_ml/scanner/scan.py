@@ -13,7 +13,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -21,9 +21,10 @@ import pandas as pd
 from ..config import Config, slugify_ticker, utc_stamp
 from ..data.frames import align, load_prices, load_signals
 from ..errors import DataContractError, TickerMLError
+from .diversify import ShortlistSelection, select_shortlist
 from .features import TickerFeatures, compute_features
 from .render import scan_table
-from .score import ScoreComponents, ScoreWeights, score_features
+from .score import ScoreComponents, ScoreStability, ScoreWeights, score_features
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +57,10 @@ class ScanSpec:
     weights: ScoreWeights = field(default_factory=ScoreWeights)
     min_dollar_volume: float | None = None
     top: int | None = None
+    windows: int = 1
+    max_stale: pd.Timedelta | str | None = None
+    shortlist: int | None = None
+    max_correlation: float | None = None
 
     def __post_init__(self) -> None:
         if self.lookback < 2:
@@ -70,8 +75,23 @@ class ScanSpec:
             raise ValueError("min_dollar_volume must be non-negative")
         if self.top is not None and self.top < 1:
             raise ValueError("top must be at least 1")
+        if self.windows < 1:
+            raise ValueError("windows must be at least 1")
+        if self.shortlist is not None and self.shortlist < 1:
+            raise ValueError("shortlist must be at least 1")
+        if self.max_correlation is not None and not 0.0 <= self.max_correlation <= 1.0:
+            raise ValueError("max_correlation must be between 0 and 1")
+        if self.max_stale is not None:
+            try:
+                stale = pd.Timedelta(self.max_stale)
+            except ValueError as exc:
+                raise ValueError(f"max_stale is not a valid duration: {self.max_stale!r}") from exc
+            if not stale > pd.Timedelta(0):
+                raise ValueError("max_stale must be a positive duration")
+            object.__setattr__(self, "max_stale", stale)
 
     def to_dict(self) -> dict[str, Any]:
+        stale = self.max_stale
         return {
             "lookback": self.lookback,
             "min_bars": self.min_bars,
@@ -80,6 +100,10 @@ class ScanSpec:
             "frequency": self.frequency,
             "min_dollar_volume": self.min_dollar_volume,
             "top": self.top,
+            "windows": self.windows,
+            "max_stale_seconds": float(stale.total_seconds()) if stale is not None else None,
+            "shortlist": self.shortlist,
+            "max_correlation": self.max_correlation,
             "weights": self.weights.to_dict(),
         }
 
@@ -95,6 +119,7 @@ class TickerRank:
     features: TickerFeatures
     prices: Path | None = None
     signals: Path | None = None
+    stability: ScoreStability | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -102,6 +127,7 @@ class TickerRank:
             "eligible": self.eligible,
             "reasons": list(self.reasons),
             "score": self.score.to_dict(),
+            "stability": self.stability.to_dict() if self.stability is not None else None,
             "features": self.features.to_dict(),
             "prices": str(self.prices) if self.prices is not None else None,
             "signals": str(self.signals) if self.signals is not None else None,
@@ -125,6 +151,7 @@ class ScanResult:
     table: str
     run_dir: Path
     created_at: str
+    shortlist: ShortlistSelection = field(default_factory=lambda: ShortlistSelection(labels=()))
 
     @property
     def eligible(self) -> tuple[TickerRank, ...]:
@@ -142,6 +169,7 @@ class ScanResult:
             "scanned": len(self.ranks),
             "eligible": len(self.eligible),
             "ranking": [rank.to_dict() for rank in self.ranks],
+            "shortlist": self.shortlist.to_dict(),
             "errors": [error.to_dict() for error in self.errors],
         }
 
@@ -215,7 +243,29 @@ def _as_of_frame(frame: pd.DataFrame, as_of: pd.Timestamp | str | None) -> pd.Da
     return cut
 
 
-def _eligibility(features: TickerFeatures, spec: ScanSpec) -> tuple[str, ...]:
+def _stale_reference(as_of: pd.Timestamp | str | None) -> pd.Timestamp:
+    if as_of is None:
+        return pd.Timestamp.now(tz="UTC")
+    stamp = pd.Timestamp(as_of)
+    if stamp.tzinfo is None:
+        stamp = stamp.tz_localize("UTC")
+    return cast(pd.Timestamp, stamp.tz_convert("UTC"))
+
+
+def _format_duration(delta: pd.Timedelta) -> str:
+    total = delta.total_seconds()
+    if total >= 24 * 3600 and total % 3600 == 0:
+        return f"{total / (24 * 3600):.1f}d"
+    if total >= 3600:
+        return f"{total / 3600:.1f}h"
+    return f"{total / 60:.1f}m"
+
+
+def _eligibility(
+    features: TickerFeatures,
+    spec: ScanSpec,
+    as_of: pd.Timestamp | str | None = None,
+) -> tuple[str, ...]:
     reasons: list[str] = []
     if features.bars < spec.min_bars:
         reasons.append(f"only {features.bars} bars (need {spec.min_bars})")
@@ -229,10 +279,66 @@ def _eligibility(features: TickerFeatures, spec: ScanSpec) -> tuple[str, ...]:
             reasons.append(
                 f"median dollar volume {volume:.0f} below floor {spec.min_dollar_volume:.0f}"
             )
+    if spec.max_stale is not None:
+        stale = cast(pd.Timedelta, pd.Timedelta(spec.max_stale))
+        if features.end is None:
+            reasons.append("staleness gate set but no bar timestamp is available")
+        else:
+            reference = _stale_reference(as_of)
+            age = cast(pd.Timedelta, reference - features.end)
+            if age > stale:
+                reasons.append(
+                    f"last bar {features.end.isoformat()} is {_format_duration(age)} old "
+                    f"(max stale {_format_duration(stale)})"
+                )
     return tuple(reasons)
 
 
-def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | None) -> TickerRank:
+def _score_stability(frame: pd.DataFrame, label: str, spec: ScanSpec) -> ScoreStability | None:
+    """Score up to ``spec.windows`` non-overlapping trailing lookback windows."""
+    if spec.windows <= 1:
+        return None
+    ordered = frame.sort_index()
+    total_bars = len(ordered)
+    lookback = spec.lookback
+    scores: list[float] = []
+    for index in range(spec.windows):
+        end = total_bars - index * lookback
+        start = end - lookback
+        if start < 0:
+            break
+        window = ordered.iloc[start:end]
+        features = compute_features(window, label=label, lookback=lookback)
+        scores.append(
+            score_features(features, spec.weights, reference_bars=spec.reference_bars).total
+        )
+    if len(scores) < 2:
+        return None
+    values = np.asarray(scores, dtype="float64")
+    return ScoreStability(
+        windows=len(scores),
+        scores=tuple(float(value) for value in values),
+        mean=float(values.mean()),
+        std=float(values.std()),
+        minimum=float(values.min()),
+        maximum=float(values.max()),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ScanEntry:
+    rank: TickerRank
+    returns: pd.Series
+
+
+def _lookback_returns(frame: pd.DataFrame, lookback: int) -> pd.Series:
+    ordered = frame.sort_index()
+    window = ordered.tail(lookback)
+    values = np.asarray(pd.to_numeric(window["close_return"], errors="coerce"), dtype=np.float64)
+    return pd.Series(values, index=pd.DatetimeIndex(window.index), name="close_return")
+
+
+def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | None) -> _ScanEntry:
     if not item.prices.is_file():
         raise DataContractError(f"{item.label}: prices file not found: {item.prices}")
     prices = load_prices(item.prices)
@@ -242,8 +348,8 @@ def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | Non
     frame = _as_of_frame(align(prices, signals, frequency=spec.frequency), as_of)
     features = compute_features(frame, label=item.label, lookback=spec.lookback)
     components = score_features(features, spec.weights, reference_bars=spec.reference_bars)
-    reasons = _eligibility(features, spec)
-    return TickerRank(
+    reasons = _eligibility(features, spec, as_of)
+    rank = TickerRank(
         label=item.label,
         eligible=not reasons,
         reasons=reasons,
@@ -251,7 +357,9 @@ def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | Non
         features=features,
         prices=item.prices,
         signals=item.signals,
+        stability=_score_stability(frame, item.label, spec),
     )
+    return _ScanEntry(rank=rank, returns=_lookback_returns(frame, spec.lookback))
 
 
 def _csv_number(value: float) -> str:
@@ -285,12 +393,18 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
         "sentiment_mean",
         "sentiment_intensity",
         "ohlc_completeness",
+        "stability_windows",
+        "score_mean",
+        "score_std",
+        "score_min",
+        "score_max",
     ]
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns)
         writer.writeheader()
         for position, rank in enumerate(ranks, start=1):
             features = rank.features
+            stability = rank.stability
             writer.writerow(
                 {
                     "rank": position,
@@ -315,6 +429,11 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
                     "sentiment_mean": _csv_number(features.sentiment_mean),
                     "sentiment_intensity": _csv_number(features.sentiment_intensity),
                     "ohlc_completeness": _csv_number(features.ohlc_completeness),
+                    "stability_windows": stability.windows if stability is not None else "",
+                    "score_mean": (_csv_number(stability.mean) if stability is not None else ""),
+                    "score_std": (_csv_number(stability.std) if stability is not None else ""),
+                    "score_min": (_csv_number(stability.minimum) if stability is not None else ""),
+                    "score_max": (_csv_number(stability.maximum) if stability is not None else ""),
                 }
             )
 
@@ -344,17 +463,30 @@ def run_scan(
             "run `ticker-ml fetch` first or pass tickers explicitly"
         )
 
-    ranks: list[TickerRank] = []
+    entries: list[_ScanEntry] = []
     errors: list[ScanError] = []
     for item in items:
         try:
-            ranks.append(_scan_one(item, spec, as_of))
+            entries.append(_scan_one(item, spec, as_of))
         except (DataContractError, ValueError) as exc:
             errors.append(ScanError(label=item.label, message=str(exc)))
 
-    ranks.sort(key=lambda rank: (not rank.eligible, -rank.score.total, rank.label))
-    ordered = tuple(ranks)
+    entries.sort(
+        key=lambda entry: (
+            not entry.rank.eligible,
+            -entry.rank.score.total,
+            entry.rank.label,
+        )
+    )
+    ordered = tuple(entry.rank for entry in entries)
     shown = ordered[: spec.top] if spec.top is not None else ordered
+    returns = {entry.rank.label: entry.returns for entry in entries}
+    selection = select_shortlist(
+        [rank.label for rank in ordered if rank.eligible],
+        returns,
+        limit=spec.shortlist,
+        max_correlation=spec.max_correlation,
+    )
 
     run_dir = (
         Path(out_dir) if out_dir is not None else config.runs_dir / "scans" / f"scan-{utc_stamp()}"
@@ -365,11 +497,14 @@ def run_scan(
         spec=spec,
         ranks=ordered,
         errors=tuple(errors),
-        table=scan_table(shown, spec, tuple(errors)),
+        table=scan_table(shown, spec, tuple(errors), selection),
         run_dir=run_dir,
         created_at=created_at,
+        shortlist=selection,
     )
     (run_dir / "scan.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    (run_dir / "shortlist.json").write_text(json.dumps(selection.to_dict(), indent=2) + "\n")
+    (run_dir / "shortlist.txt").write_text("".join(f"{label}\n" for label in selection.labels))
     _write_csv(ordered, run_dir / "ranking.csv")
     return result
 

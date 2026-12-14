@@ -20,7 +20,14 @@ from .metrics import Metrics
 from .models import MODEL_NAMES
 from .pipelines import prepare_dataset, run_demo, train_dataset
 from .render import metrics_block
-from .scanner import WEIGHT_PRESETS, ScanSpec, run_scan, ticker_inputs, weights_for
+from .scanner import (
+    WEIGHT_PRESETS,
+    ScanSpec,
+    compare_scans,
+    run_scan,
+    ticker_inputs,
+    weights_for,
+)
 from .sources import available_sources, fetch_prices, fetch_signals
 from .train import TrainConfig
 
@@ -144,6 +151,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
         weights=weights_for(args.preset),
         min_dollar_volume=args.min_liquidity,
         top=args.top,
+        windows=args.windows,
+        max_stale=args.max_stale,
+        shortlist=args.shortlist,
+        max_correlation=args.max_correlation,
     )
     inputs = (
         ticker_inputs(list(args.tickers), timeframe=args.timeframe, config=config)
@@ -167,6 +178,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
     )
     print(result.table)
     print(f"\nrun: {result.run_dir}")
+    return 0
+
+
+def cmd_scan_diff(args: argparse.Namespace) -> int:
+    comparison = compare_scans(args.before, args.after)
+    if args.json:
+        print(json.dumps(comparison.to_dict(), indent=2))
+        return 0
+    print(comparison.table)
     return 0
 
 
@@ -299,6 +319,32 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="show only the best N rows (files keep the full ranking)",
     )
+    scan.add_argument(
+        "--windows",
+        type=int,
+        default=1,
+        help="score this many non-overlapping trailing windows for stability (default 1)",
+    )
+    scan.add_argument(
+        "--max-stale",
+        default=None,
+        metavar="DURATION",
+        help="skip tickers whose last bar is older than this (e.g. 36h, 2d)",
+    )
+    scan.add_argument(
+        "--shortlist",
+        type=int,
+        default=None,
+        metavar="N",
+        help="keep up to N eligible tickers in shortlist.json/.txt",
+    )
+    scan.add_argument(
+        "--max-correlation",
+        type=float,
+        default=None,
+        metavar="R",
+        help="skip shortlist candidates with |return correlation| above R (0-1)",
+    )
     scan.add_argument("--as-of", default=None, help="ignore bars after this ISO-8601 timestamp")
     scan.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
     scan.add_argument(
@@ -308,6 +354,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=None, help="scan directory (default: runs/scans/...)"
     )
     scan.set_defaults(func=cmd_scan)
+
+    scan_diff = sub.add_parser(
+        "scan-diff", help="compare two saved scan runs (rank movement, entrants, exits)"
+    )
+    scan_diff.add_argument("before", type=Path, help="earlier scan directory or scan.json")
+    scan_diff.add_argument("after", type=Path, help="later scan directory or scan.json")
+    scan_diff.add_argument("--json", action="store_true", help="print JSON instead of the table")
+    scan_diff.set_defaults(func=cmd_scan_diff)
 
     show = sub.add_parser("show", help="print a saved run's metrics")
     show.add_argument("--run", type=Path, required=True)

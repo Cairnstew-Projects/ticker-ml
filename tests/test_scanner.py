@@ -20,10 +20,13 @@ from ticker_ml.scanner import (
     ScanSpec,
     ScoreWeights,
     TickerInput,
+    compare_scans,
     compute_features,
     discover_tickers,
+    return_correlation,
     run_scan,
     score_features,
+    select_shortlist,
 )
 from ticker_ml.sources import write_signals
 
@@ -247,3 +250,177 @@ def test_scan_cli_emits_json(tmp_path: Path, capsys: pytest.CaptureFixture[str])
 def test_scan_cli_rejects_an_unknown_preset(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         main(["scan", "--preset", "moon", "--data-dir", str(tmp_path)])
+
+
+def _wave_prices(bars: int, *, phase: float = 0.0, period: float = 17.0) -> pd.DataFrame:
+    """Deterministic oscillating series with non-zero return variance."""
+    index = pd.date_range(START, periods=bars, freq="1h", tz="UTC", name="timestamp")
+    steps = 0.0005 + 0.01 * np.sin((np.arange(bars, dtype=np.float64) + phase) / period)
+    close = 100.0 * np.exp(np.cumsum(steps))
+    return pd.DataFrame(
+        {
+            "open": close,
+            "high": close * 1.001,
+            "low": close * 0.999,
+            "close": close,
+            "volume": 1_000_000.0,
+        },
+        index=index,
+    )
+
+
+def test_spec_validates_new_knobs() -> None:
+    with pytest.raises(ValueError, match="windows"):
+        ScanSpec(windows=0)
+    with pytest.raises(ValueError, match="shortlist"):
+        ScanSpec(shortlist=0)
+    with pytest.raises(ValueError, match="max_correlation"):
+        ScanSpec(max_correlation=1.5)
+    with pytest.raises(ValueError, match="max_stale"):
+        ScanSpec(max_stale="0h")
+
+
+def test_freshness_gate_marks_stale_tickers_ineligible(tmp_path: Path) -> None:
+    data = _canonical(tmp_path / "data", "AAA_USD")
+    as_of = "2026-02-01T00:00:00Z"
+    stale = run_scan(
+        spec=ScanSpec(lookback=48, min_bars=48, max_stale="48h"),
+        data_dir=data,
+        out_dir=tmp_path / "stale",
+        as_of=as_of,
+    )
+    assert stale.ranks[0].eligible is False
+    assert "max stale" in " ".join(stale.ranks[0].reasons)
+    fresh = run_scan(
+        spec=ScanSpec(lookback=48, min_bars=48, max_stale="60d"),
+        data_dir=data,
+        out_dir=tmp_path / "fresh",
+        as_of=as_of,
+    )
+    assert fresh.ranks[0].eligible is True
+
+
+def test_window_stability_reports_spread(tmp_path: Path) -> None:
+    data = _canonical(tmp_path / "data", "AAA_USD", bars=600)
+    out = tmp_path / "scan"
+    result = run_scan(
+        spec=ScanSpec(lookback=48, min_bars=48, windows=3),
+        data_dir=data,
+        out_dir=out,
+    )
+    stability = result.ranks[0].stability
+    assert stability is not None
+    assert stability.windows == 3
+    assert stability.std >= 0.0
+    assert "stab" in result.table
+    payload = json.loads((out / "scan.json").read_text())
+    assert payload["ranking"][0]["stability"]["windows"] == 3
+    assert "score_std" in (out / "ranking.csv").read_text()
+
+
+def test_return_correlation_aligns_timestamps_and_handles_missing() -> None:
+    index = pd.date_range(START, periods=20, freq="1h", tz="UTC")
+    left = pd.Series(np.linspace(-1.0, 1.0, 20), index=index)
+    assert return_correlation(left, left) == pytest.approx(1.0)
+    assert return_correlation(left, -left) == pytest.approx(-1.0)
+    disjoint = pd.Series(np.linspace(-1.0, 1.0, 20), index=index + pd.Timedelta(days=10))
+    assert np.isnan(return_correlation(left, disjoint))
+
+
+def test_select_shortlist_skips_correlated_candidates() -> None:
+    index = pd.date_range(START, periods=50, freq="1h", tz="UTC")
+    base = pd.Series(np.sin(np.arange(50) / 3.0), index=index)
+    other = pd.Series(np.cos(np.arange(50) / 7.0), index=index)
+    selection = select_shortlist(
+        ["AAA", "BBB", "CCC"],
+        {"AAA": base, "BBB": base * 2.0, "CCC": other},
+        limit=3,
+        max_correlation=0.8,
+    )
+    assert selection.labels[0] == "AAA"
+    assert "BBB" not in selection.labels
+    assert selection.excluded[0].label == "BBB"
+    assert selection.excluded[0].correlated_with == "AAA"
+    assert selection.excluded[0].correlation == pytest.approx(1.0)
+
+
+def test_run_scan_writes_diversified_shortlist(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    for label, phase, period in [
+        ("AAA_USD", 0.0, 17.0),
+        ("BBB_USD", 0.0, 17.0),
+        ("CCC_USD", 5.0, 9.0),
+    ]:
+        save_prices(_wave_prices(400, phase=phase, period=period), data / f"{label}_1h_prices.csv")
+    out = tmp_path / "scan"
+    result = run_scan(
+        spec=ScanSpec(lookback=96, min_bars=200, shortlist=2, max_correlation=0.5),
+        data_dir=data,
+        out_dir=out,
+    )
+    assert len(result.shortlist.labels) == 2
+    assert "AAA_USD" in result.shortlist.labels or "BBB_USD" in result.shortlist.labels
+    assert "CCC_USD" in result.shortlist.labels
+    assert any(item.label in {"AAA_USD", "BBB_USD"} for item in result.shortlist.excluded)
+    shortlist = json.loads((out / "shortlist.json").read_text())
+    assert shortlist["labels"] == list(result.shortlist.labels)
+    assert (out / "shortlist.txt").read_text().splitlines() == list(result.shortlist.labels)
+    payload = json.loads((out / "scan.json").read_text())
+    assert payload["shortlist"]["limit"] == 2
+
+
+def test_compare_scans_reports_movement_and_entrants(tmp_path: Path) -> None:
+    before = tmp_path / "before"
+    after = tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    (before / "scan.json").write_text(
+        json.dumps(
+            {
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "ranking": [
+                    {"label": "AAA", "eligible": True, "score": {"total": 70.0}, "reasons": []},
+                    {"label": "BBB", "eligible": True, "score": {"total": 60.0}, "reasons": []},
+                    {"label": "CCC", "eligible": True, "score": {"total": 50.0}, "reasons": []},
+                ],
+            }
+        )
+    )
+    (after / "scan.json").write_text(
+        json.dumps(
+            {
+                "created_at": "2026-02-01T00:00:00+00:00",
+                "ranking": [
+                    {"label": "BBB", "eligible": True, "score": {"total": 75.0}, "reasons": []},
+                    {"label": "DDD", "eligible": True, "score": {"total": 65.0}, "reasons": []},
+                    {"label": "AAA", "eligible": False, "score": {"total": 40.0}, "reasons": ["x"]},
+                ],
+            }
+        )
+    )
+    comparison = compare_scans(tmp_path / "before", tmp_path / "after")
+    by_label = {change.label: change for change in comparison.changes}
+    assert by_label["BBB"].status == "up"
+    assert by_label["BBB"].rank_delta == 1
+    assert by_label["BBB"].score_delta == pytest.approx(15.0)
+    assert by_label["DDD"].status == "new"
+    assert by_label["AAA"].status == "ineligible"
+    assert by_label["CCC"].status == "gone"
+    assert "new" in comparison.table
+
+
+def test_scan_diff_cli_emits_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    before = tmp_path / "before"
+    after = tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    payload = {
+        "ranking": [{"label": "AAA", "eligible": True, "score": {"total": 50.0}, "reasons": []}]
+    }
+    (before / "scan.json").write_text(json.dumps(payload))
+    (after / "scan.json").write_text(json.dumps(payload))
+    code = main(["scan-diff", str(before), str(after), "--json"])
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["changes"][0]["status"] == "same"

@@ -48,6 +48,9 @@ train *ARGS:
 scan *ARGS:
     nix develop --command python -m ticker_ml scan {{ARGS}}
 
+scan-diff *ARGS:
+    nix develop --command python -m ticker_ml scan-diff {{ARGS}}
+
 show *ARGS:
     nix develop --command ticker-ml show {{ARGS}}
 
