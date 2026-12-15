@@ -22,7 +22,7 @@ from .data.frames import save_prices, write_signals
 from .errors import DataContractError, SourceUnavailableError, TickerMLError
 
 TICKERKIT_HINT = (
-    "tickerkit was not found. Install it (e.g. `nix run github:Cairnstew/tickerkit -- ...`) "
+    "tickerkit was not found. Install it (e.g. `nix run github:Cairnstew-Projects/tickerkit -- ...`) "
     "or point TICKER_ML_TICKERKIT at its executable."
 )
 NEWS_SIGNALS_HINT = (

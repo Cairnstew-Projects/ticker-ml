@@ -1,9 +1,9 @@
 # ticker-ml
 
 Week 9-inspired **time-series forecasting on crypto data**: pull price history
-with [tickerkit](https://github.com/Cairnstew/tickerkit), join the per-hour
+with [tickerkit](https://github.com/Cairnstew-Projects/tickerkit), join the per-hour
 sentiment vectors from
-[ticker-news-signals](https://github.com/Cairnstew/ticker-news-signals), and
+[ticker-news-signals](https://github.com/Cairnstew-Projects/ticker-news-signals), and
 train the three architectures from the lecture — **Fully Connected**, **1-D
 CNN**, and **LSTM** — with PyTorch.
 
@@ -74,7 +74,7 @@ The two producers are external commands. Put them on `PATH` (or set
 
 ```bash
 # tickerkit: install once, or run it through Nix
-pip install "git+https://github.com/Cairnstew/tickerkit.git@main"
+pip install "git+https://github.com/Cairnstew-Projects/tickerkit.git@main"
 # ticker-news-signals
 pip install -e ../ticker-news-signals
 ```
@@ -154,7 +154,7 @@ caveats are in [`docs/scanner.md`](docs/scanner.md).
 
 GitHub Actions runs lint, typecheck, and the offline suite
 (`.github/workflows/ci.yml`) and executes the notebook on a schedule. Headless
-[opencode-ci](https://github.com/Cairnstew/opencode-ci) automation is applied
+[opencode-ci](https://github.com/Cairnstew-Projects/opencode-ci) automation is applied
 by one caller, `.github/workflows/opencode-ci.yml`, which invokes the reusable
 `opencode-defaults.yml` and covers:
 
