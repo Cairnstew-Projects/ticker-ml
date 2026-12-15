@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ticker_ml.cli import build_parser, main
+from ticker_ml.data.frames import save_prices
 
 
 def test_parser_requires_a_command() -> None:
@@ -93,3 +94,59 @@ def test_fetch_reports_missing_source(
     monkeypatch.delenv("TICKER_ML_TICKERKIT", raising=False)
     assert main(["fetch", "BTC/USD"]) == 1
     assert "tickerkit was not found" in capsys.readouterr().err
+
+
+def test_predict_scores_saved_run_and_writes_csv(
+    tmp_path: Path,
+    synthetic_series,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    prices = save_prices(
+        synthetic_series.rename(columns={"value": "close"}), tmp_path / "prices.csv"
+    )
+    run = tmp_path / "run"
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--model",
+                "dense",
+                "--window",
+                "8",
+                "--epochs",
+                "1",
+                "--hidden",
+                "8",
+                "--batch-size",
+                "16",
+                "--out",
+                str(run),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    out_csv = tmp_path / "predictions.csv"
+    code = main(
+        [
+            "predict",
+            "--run",
+            str(run),
+            "--prices",
+            str(prices),
+            "--split",
+            "test",
+            "--out",
+            str(out_csv),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "model: dense" in out
+    assert "skill=" in out
+    lines = out_csv.read_text().splitlines()
+    assert lines[0] == "timestamp,actual,predicted,naive,residual"
+    assert len(lines) > 1

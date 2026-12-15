@@ -108,6 +108,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
+| `ticker-ml predict --run DIR --prices FILE` | reload a saved run and score a split (optional `--out` predictions CSV) |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
 `ticker-ml train --help` lists the model, window, horizon, feature, split, and

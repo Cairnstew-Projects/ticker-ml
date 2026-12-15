@@ -16,7 +16,8 @@ from . import __version__
 from .config import Config
 from .data.windows import DEFAULT_FEATURES, WindowSpec
 from .errors import TickerMLError
-from .metrics import Metrics
+from .evaluate import load_checkpoint, predict_split
+from .metrics import Metrics, evaluate
 from .models import MODEL_NAMES
 from .pipelines import prepare_dataset, run_demo, train_dataset
 from .render import metrics_block
@@ -187,6 +188,36 @@ def cmd_scan_diff(args: argparse.Namespace) -> int:
         print(json.dumps(comparison.to_dict(), indent=2))
         return 0
     print(comparison.table)
+    return 0
+
+
+def cmd_predict(args: argparse.Namespace) -> int:
+    checkpoint = load_checkpoint(args.run)
+    data = prepare_dataset(
+        args.prices,
+        args.signals,
+        spec=checkpoint.spec,
+        frequency=args.frequency,
+    )
+    if tuple(data.feature_names) != checkpoint.feature_names:
+        raise TickerMLError(
+            "checkpoint features do not match the prepared dataset: "
+            f"{checkpoint.feature_names} vs {data.feature_names}"
+        )
+    frame = predict_split(checkpoint, getattr(data, args.split))
+    scores = evaluate(
+        frame["actual"].to_numpy(),
+        frame["predicted"].to_numpy(),
+        frame["naive"].to_numpy(),
+    )
+    print(f"run: {args.run}")
+    print(f"model: {checkpoint.model_name}  split: {args.split}  rows: {len(frame)}")
+    print(metrics_block(scores))
+    if args.out is not None:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        frame.to_csv(out)
+        print(f"wrote {out} ({len(frame)} rows)")
     return 0
 
 
@@ -362,6 +393,18 @@ def build_parser() -> argparse.ArgumentParser:
     scan_diff.add_argument("after", type=Path, help="later scan directory or scan.json")
     scan_diff.add_argument("--json", action="store_true", help="print JSON instead of the table")
     scan_diff.set_defaults(func=cmd_scan_diff)
+
+    predict = sub.add_parser(
+        "predict",
+        help="reload a saved run and score a split (optionally write predictions CSV)",
+    )
+    predict.add_argument("--run", type=Path, required=True)
+    predict.add_argument("--prices", type=Path, required=True)
+    predict.add_argument("--signals", type=Path, default=None)
+    predict.add_argument("--split", choices=("train", "val", "test"), default="test")
+    predict.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    predict.add_argument("--out", type=Path, default=None, help="write predictions CSV here")
+    predict.set_defaults(func=cmd_predict)
 
     show = sub.add_parser("show", help="print a saved run's metrics")
     show.add_argument("--run", type=Path, required=True)
