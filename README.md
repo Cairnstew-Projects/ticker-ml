@@ -107,6 +107,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml signals TICKER` | write canonical sentiment JSONL via ticker-news-signals |
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
+| `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, optionally write CSV |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
@@ -115,6 +116,7 @@ optimiser knobs.
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn
+ticker-ml predict --run runs/cnn-42 --prices data/ETH_USD_1h_prices.csv --split test --out predictions.csv
 ```
 
 The default feature set is `close,close_return,sentiment_score,article_count,
