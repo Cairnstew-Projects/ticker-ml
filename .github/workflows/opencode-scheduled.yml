@@ -1,0 +1,66 @@
+name: opencode scheduled
+
+# Explicit daily schedule for this repository's productive model work
+# (implement/feature, harden/verify and weekly docs). The schedule is visible
+# in this repository-owned file and calls the defaults router with fixed
+# explicit task/mode inputs; the event caller opencode-ci.yml has no crons.
+# See opencode-ci docs/runbook.md for the explicit-schedule allowlist.
+
+on:
+  schedule:
+    - cron: "37 20 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+  id-token: write
+
+concurrency:
+  group: opencode-scheduled
+  cancel-in-progress: false
+
+jobs:
+  opencode:
+    uses: Cairnstew-Projects/opencode-ci/.github/workflows/opencode-defaults.yml@main
+    secrets: inherit
+    with:
+      task: daily
+      mode: apply
+      enable-implement: true
+      implement-template: "feature"
+      oidc-client-id: "sk_f59bb5b6-8a53-4604-86f1-79016403ee75"
+      pr-oidc-client-id: "sk_f59bb5b6-8a53-4604-86f1-79016403ee75"
+      pr-environment: "pr-review"
+      setup-python: "3.12"
+      setup-uv: false
+      setup: |
+        pip install torch --index-url https://download.pytorch.org/whl/cpu
+        pip install -e ".[dev]"
+      checks: |
+        ruff check src/ tests/ examples/ tools/
+        ruff format --check src/ tests/ examples/ tools/
+        basedpyright src/ticker_ml
+        python -m pytest -q -m "not live"
+      add-paths: |
+        src
+        tests
+        examples
+        tools
+        notebooks
+        docs
+        pyproject.toml
+        flake.nix
+        flake.lock
+        README.md
+        AGENTS.md
+        .gitignore
+      context: |
+        README.md
+        AGENTS.md
+        pyproject.toml
+      harden-anchor: "2026-12-12"
+      docs-cadence: weekly
+      docs-day: Wednesday
