@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from ticker_ml.cli import build_parser, main
+from ticker_ml.data.frames import save_prices
+from ticker_ml.synthetic import SyntheticSpec, make_series
 
 
 def test_parser_requires_a_command() -> None:
@@ -62,6 +64,64 @@ def test_show_reads_metrics(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     )
     assert main(["show", "--run", str(run)]) == 0
     assert "skill=0.500" in capsys.readouterr().out
+
+
+def test_predict_reloads_run_and_writes_csv(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    series = make_series(SyntheticSpec(length=220, seed=3)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    run = tmp_path / "run"
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close",
+                "--model",
+                "dense",
+                "--window",
+                "8",
+                "--epochs",
+                "1",
+                "--hidden",
+                "8",
+                "--batch-size",
+                "16",
+                "--out",
+                str(run),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    out = tmp_path / "predictions.csv"
+    assert (
+        main(
+            [
+                "predict",
+                "--run",
+                str(run),
+                "--prices",
+                str(prices),
+                "--split",
+                "test",
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert "split: test" in printed
+    assert "naive MAE=" in printed
+    assert "skill=" in printed
+    rows = out.read_text().strip().splitlines()
+    assert rows[0] == "timestamp,actual,predicted,naive,residual"
+    assert len(rows) == 1 + (int(220 * 0.15) - 8)
 
 
 def test_show_missing_run_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
