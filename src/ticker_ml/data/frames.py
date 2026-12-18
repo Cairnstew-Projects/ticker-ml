@@ -33,6 +33,7 @@ SIGNAL_FIELDS = ("ticker", "timestamp", "sentiment_score", "article_count", "nov
 SIGNAL_COLUMNS = ("sentiment_score", "article_count", "novelty_flag")
 
 TIMESTAMP_COLUMN = "timestamp"
+VOLATILITY_WINDOW = 24
 
 
 def _utc_index(values: Any, *, source: str) -> pd.DatetimeIndex:
@@ -199,6 +200,9 @@ def align(
 
     A ``close_return`` column (simple return) is added from the price series. It
     uses only the previous row, so it introduces no future information.
+    ``close_volatility`` is the population standard deviation of the trailing
+    ``VOLATILITY_WINDOW`` simple returns (including the current bar), also
+    causal and filled with zero before enough returns exist.
     """
     if "close" not in prices.columns:
         raise DataContractError("prices frame has no 'close' column")
@@ -219,6 +223,12 @@ def align(
 
     bars["close_return"] = bars["close"].pct_change().replace([np.inf, -np.inf], np.nan)
     bars["close_return"] = bars["close_return"].fillna(0.0)
+    bars["close_volatility"] = (
+        bars["close_return"]
+        .rolling(window=VOLATILITY_WINDOW, min_periods=1)
+        .std(ddof=0)
+        .fillna(0.0)
+    )
     bars["signals_missing"] = 1.0
 
     if signals is not None and not signals.empty:
@@ -257,6 +267,7 @@ def align(
         "close",
         "volume",
         "close_return",
+        "close_volatility",
         "sentiment_score",
         "article_count",
         "novelty_flag",

@@ -31,7 +31,7 @@ project's graph. The file contract is the stable interface.
 `load_*` validate the contract and raise `DataContractError`. `align` floors
 both sides to the inferred bar spacing, aggregates multiple signal vectors per
 bucket (mean sentiment, summed articles, any novelty), left-joins, and adds
-`close_return` plus `signals_missing`.
+causal trailing `close_return` and `close_volatility` plus `signals_missing`.
 
 ## 3. Windows (`data/windows.py`)
 
