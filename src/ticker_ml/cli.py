@@ -111,6 +111,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     spec = WindowSpec(
         window=args.window,
         horizon=args.horizon,
+        target=args.target,
         features=args.features,
     )
     data = prepare_dataset(
@@ -291,6 +292,11 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--model", choices=MODEL_NAMES, default="lstm")
     train.add_argument("--window", type=int, default=45)
     train.add_argument("--horizon", type=int, default=1)
+    train.add_argument(
+        "--target",
+        default="close",
+        help="feature column to forecast; must appear in --features (default close)",
+    )
     train.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
     train.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
     train.add_argument("--epochs", type=int, default=30)

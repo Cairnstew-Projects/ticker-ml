@@ -146,6 +146,11 @@ def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> Window
     missing = [name for name in (*spec.features, spec.target) if name not in frame.columns]
     if missing:
         raise DataContractError(f"frame is missing required column(s): {missing}")
+    if spec.target not in spec.features:
+        raise DataContractError(
+            f"target {spec.target!r} must be one of the features {spec.features}; "
+            "include it in the feature list or pick another target"
+        )
     if frame.empty:
         raise DataContractError("frame is empty")
     if not isinstance(frame.index, pd.DatetimeIndex):

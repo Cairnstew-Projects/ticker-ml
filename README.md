@@ -111,8 +111,9 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml show --run DIR` | print a saved run's metrics |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
-`ticker-ml train --help` lists the model, window, horizon, feature, split, and
-optimiser knobs.
+`ticker-ml train --help` lists the target, model, window, horizon, feature, split, and
+optimiser knobs. `--target` selects which `--features` column to forecast (default
+`close`, so the target must be included in `--features`).
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn

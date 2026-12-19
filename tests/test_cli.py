@@ -7,6 +7,7 @@ import pytest
 
 from ticker_ml.cli import build_parser, main
 from ticker_ml.data.frames import save_prices
+from ticker_ml.evaluate import load_checkpoint
 from ticker_ml.synthetic import SyntheticSpec, make_series
 
 
@@ -127,6 +128,68 @@ def test_predict_reloads_run_and_writes_csv(
 def test_show_missing_run_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["show", "--run", str(tmp_path / "nope")]) == 1
     assert "error:" in capsys.readouterr().err
+
+
+def test_train_can_target_a_non_close_feature(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    series = make_series(SyntheticSpec(length=260, seed=4)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    run = tmp_path / "run"
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close,close_return",
+                "--target",
+                "close_return",
+                "--model",
+                "dense",
+                "--window",
+                "8",
+                "--epochs",
+                "1",
+                "--hidden",
+                "8",
+                "--batch-size",
+                "16",
+                "--out",
+                str(run),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    checkpoint = load_checkpoint(run)
+    assert checkpoint.spec.target == "close_return"
+    assert checkpoint.spec.features == ("close", "close_return")
+
+
+def test_train_rejects_target_outside_features(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    series = make_series(SyntheticSpec(length=120, seed=4)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close",
+                "--target",
+                "close_return",
+                "--out",
+                str(tmp_path / "run"),
+            ]
+        )
+        == 1
+    )
+    assert "must be one of the features" in capsys.readouterr().err
 
 
 def test_doctor_prints_paths(
