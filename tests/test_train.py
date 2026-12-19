@@ -103,6 +103,29 @@ def test_corrupt_checkpoint_is_actionable(tmp_path: Path) -> None:
         load_checkpoint(run)
 
 
+def test_malformed_checkpoint_payload_is_actionable(tmp_path: Path) -> None:
+    from ticker_ml.data.windows import WindowSpec
+    from ticker_ml.errors import TickerMLError
+
+    run = tmp_path / "run"
+    run.mkdir()
+    payload = {
+        "config": {"model": "dense"},
+        "spec": WindowSpec().to_dict(),
+        "feature_names": ["close"],
+        "normalizer": {
+            "feature_mean": [0.0],
+            "feature_std": [1.0],
+            "target_mean": 0.0,
+            "target_std": 1.0,
+        },
+        "state_dict": {1: torch.zeros(1)},
+    }
+    torch.save(payload, run / "model.pt")
+    with pytest.raises(TickerMLError, match="invalid checkpoint"):
+        load_checkpoint(run)
+
+
 def test_bad_split_name(tmp_path: Path) -> None:
     data = _tiny()
     with pytest.raises(ValueError):

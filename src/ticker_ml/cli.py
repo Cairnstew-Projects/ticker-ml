@@ -221,7 +221,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         raise TickerMLError(f"{metrics_path} not found")
     try:
         payload = json.loads(metrics_path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise TickerMLError(f"{metrics_path}: could not read metrics ({exc})") from exc
     if not isinstance(payload, dict):
         raise TickerMLError(f"{metrics_path}: expected a JSON object")
@@ -230,7 +230,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         if split in payload:
             try:
                 metrics = Metrics.from_dict(payload[split])
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 raise TickerMLError(
                     f"{metrics_path}: invalid metrics for split {split!r} ({exc})"
                 ) from exc

@@ -139,6 +139,37 @@ def test_show_malformed_metrics_is_an_error(
     assert "invalid metrics" in capsys.readouterr().err
 
 
+def test_show_unreadable_metrics_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "metrics.json").write_bytes(b"\xff\xfe")
+    assert main(["show", "--run", str(run)]) == 1
+    assert "could not read metrics" in capsys.readouterr().err
+
+
+def test_show_non_finite_sample_count_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    metrics = {
+        "n": float("inf"),
+        "mae": 0.5,
+        "rmse": 0.6,
+        "mape": 1.0,
+        "smape": 1.0,
+        "naive_mae": 1.0,
+        "naive_mape": 2.0,
+        "skill_score": 0.5,
+        "direction_accuracy": 0.5,
+    }
+    (run / "metrics.json").write_text(json.dumps({"test": metrics}))
+    assert main(["show", "--run", str(run)]) == 1
+    assert "invalid metrics" in capsys.readouterr().err
+
+
 def test_doctor_prints_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

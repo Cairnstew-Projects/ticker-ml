@@ -58,7 +58,7 @@ def load_checkpoint(run_dir: str | Path) -> Checkpoint:
             kernel=int(config.get("kernel", 7)),
         )
         model.load_state_dict(payload["state_dict"])
-    except (KeyError, TypeError, ValueError, RuntimeError) as exc:
+    except Exception as exc:
         raise TickerMLError(f"{path}: invalid checkpoint ({exc})") from exc
     model.eval()
     return Checkpoint(

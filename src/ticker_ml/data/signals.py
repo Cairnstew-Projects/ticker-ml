@@ -47,8 +47,11 @@ def signal_frame_from_records(records: Iterable[dict[str, Any]], *, source: str)
 
     frame = pd.DataFrame.from_records(items)
     for column in ("sentiment_score", "article_count"):
-        numeric = pd.to_numeric(frame[column], errors="coerce")
-        values = np.asarray(numeric, dtype=np.float64)
+        try:
+            numeric = pd.to_numeric(frame[column], errors="coerce")
+            values = np.asarray(numeric, dtype=np.float64)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise DataContractError(f"{source}: invalid {column} values ({exc})") from exc
         invalid = int(np.count_nonzero(~np.isfinite(values)))
         if invalid:
             raise DataContractError(

@@ -165,3 +165,7 @@ def test_signals_reject_non_numeric_and_non_boolean_fields(tmp_path: Path) -> No
     bad_flag.write_text(json.dumps({**base, "novelty_flag": "false"}) + "\n")
     with pytest.raises(DataContractError, match="novelty_flag"):
         load_signals(bad_flag)
+    huge_score = tmp_path / "huge_score.jsonl"
+    huge_score.write_text(json.dumps({**base, "sentiment_score": 10**400}) + "\n")
+    with pytest.raises(DataContractError, match="sentiment_score"):
+        load_signals(huge_score)
