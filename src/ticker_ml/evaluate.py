@@ -34,20 +34,32 @@ def load_checkpoint(run_dir: str | Path) -> Checkpoint:
     path = run_dir / "model.pt"
     if not path.is_file():
         raise TickerMLError(f"no model.pt in {run_dir}; run `ticker-ml train` first")
-    payload = torch.load(path, map_location="cpu", weights_only=True)
-    config = dict(payload["config"])
-    spec = WindowSpec.from_dict(dict(payload["spec"]))
-    feature_names = tuple(str(name) for name in payload["feature_names"])
-    normalizer = Normalizer.from_dict(dict(payload["normalizer"]))
-    model = build_model(
-        str(config["model"]),
-        window=spec.window,
-        features=len(feature_names),
-        hidden=int(config.get("hidden", 64)),
-        filters=int(config.get("filters", 32)),
-        kernel=int(config.get("kernel", 7)),
-    )
-    model.load_state_dict(payload["state_dict"])
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception as exc:
+        raise TickerMLError(f"{path}: could not load checkpoint ({exc})") from exc
+    if not isinstance(payload, dict):
+        raise TickerMLError(f"{path}: checkpoint must be a mapping")
+    required = ("config", "spec", "feature_names", "normalizer", "state_dict")
+    missing = [key for key in required if key not in payload]
+    if missing:
+        raise TickerMLError(f"{path}: checkpoint is missing {missing}")
+    try:
+        config = dict(payload["config"])
+        spec = WindowSpec.from_dict(dict(payload["spec"]))
+        feature_names = tuple(str(name) for name in payload["feature_names"])
+        normalizer = Normalizer.from_dict(dict(payload["normalizer"]))
+        model = build_model(
+            str(config["model"]),
+            window=spec.window,
+            features=len(feature_names),
+            hidden=int(config.get("hidden", 64)),
+            filters=int(config.get("filters", 32)),
+            kernel=int(config.get("kernel", 7)),
+        )
+        model.load_state_dict(payload["state_dict"])
+    except (KeyError, TypeError, ValueError, RuntimeError) as exc:
+        raise TickerMLError(f"{path}: invalid checkpoint ({exc})") from exc
     model.eval()
     return Checkpoint(
         model=model,

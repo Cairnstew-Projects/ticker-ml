@@ -219,12 +219,23 @@ def cmd_show(args: argparse.Namespace) -> int:
     metrics_path = run / "metrics.json"
     if not metrics_path.is_file():
         raise TickerMLError(f"{metrics_path} not found")
-    payload = json.loads(metrics_path.read_text())
+    try:
+        payload = json.loads(metrics_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise TickerMLError(f"{metrics_path}: could not read metrics ({exc})") from exc
+    if not isinstance(payload, dict):
+        raise TickerMLError(f"{metrics_path}: expected a JSON object")
     print(f"run: {run}")
     for split in ("train", "val", "test"):
         if split in payload:
+            try:
+                metrics = Metrics.from_dict(payload[split])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise TickerMLError(
+                    f"{metrics_path}: invalid metrics for split {split!r} ({exc})"
+                ) from exc
             print(f"\n{split}:")
-            print(metrics_block(Metrics.from_dict(payload[split])))
+            print(metrics_block(metrics))
     return 0
 
 

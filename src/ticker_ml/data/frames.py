@@ -18,142 +18,24 @@ or run through `nix run` without changing this project.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Iterable
-from pathlib import Path
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
 from ..errors import DataContractError
-
-PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
-SIGNAL_FIELDS = ("ticker", "timestamp", "sentiment_score", "article_count", "novelty_flag")
-SIGNAL_COLUMNS = ("sentiment_score", "article_count", "novelty_flag")
-
-TIMESTAMP_COLUMN = "timestamp"
-
-
-def _utc_index(values: Any, *, source: str) -> pd.DatetimeIndex:
-    parsed = pd.to_datetime(values, utc=True, errors="coerce")
-    if bool(pd.isna(parsed).any()):
-        bad = int(pd.isna(parsed).sum())
-        raise DataContractError(f"{source}: {bad} timestamp(s) could not be parsed as ISO-8601")
-    index = pd.DatetimeIndex(parsed)
-    index.name = TIMESTAMP_COLUMN
-    return index
-
-
-def load_prices(path: str | Path) -> pd.DataFrame:
-    """Read a canonical prices CSV into a UTC-indexed frame.
-
-    Rows without a usable ``close`` are dropped (a forecast target cannot be
-    missing); optional OHLC/volume fields stay ``NaN`` where the source did not
-    publish them. Duplicate timestamps keep the last row, matching the
-    "re-pulling an hour is idempotent" contract of the producers.
-    """
-    path = Path(path)
-    if not path.is_file():
-        raise DataContractError(f"prices file not found: {path}")
-    try:
-        raw = pd.read_csv(path)
-    except Exception as exc:  # pragma: no cover - pandas message varies
-        raise DataContractError(f"{path}: not a readable CSV ({exc})") from exc
-
-    if TIMESTAMP_COLUMN not in raw.columns or "close" not in raw.columns:
-        raise DataContractError(
-            f"{path}: expected at least 'timestamp' and 'close'; got columns {list(raw.columns)}"
-        )
-
-    for column in (*PRICE_COLUMNS,):
-        if column in raw.columns:
-            raw[column] = pd.to_numeric(raw[column], errors="coerce")
-
-    raw["close"] = pd.to_numeric(raw["close"], errors="coerce")
-    frame = raw.loc[:, [c for c in (TIMESTAMP_COLUMN, *PRICE_COLUMNS) if c in raw.columns]].copy()
-    frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=str(path))
-    frame = frame.sort_index()
-    frame = frame[~frame.index.duplicated(keep="last")]
-    frame = frame[frame["close"].notna()]
-    if frame.empty:
-        raise DataContractError(f"{path}: no rows with a numeric close")
-    for column in PRICE_COLUMNS:
-        if column not in frame.columns:
-            frame[column] = np.nan
-    return frame.loc[:, list(PRICE_COLUMNS)]
-
-
-def save_prices(frame: pd.DataFrame, path: str | Path) -> Path:
-    """Write a UTC-indexed frame in the canonical CSV form."""
-    if "close" not in frame.columns:
-        raise DataContractError("prices frame has no 'close' column")
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    out = frame.copy()
-    index = pd.DatetimeIndex(out.index)
-    if index.tz is None:
-        index = index.tz_localize("UTC")
-    out.index = index.tz_convert("UTC")
-    out.index.name = TIMESTAMP_COLUMN
-    columns = [c for c in PRICE_COLUMNS if c in out.columns]
-    out.loc[:, columns].to_csv(path, date_format="%Y-%m-%dT%H:%M:%SZ")
-    return path
-
-
-def _records(path: Path) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    for lineno, line in enumerate(path.read_text().splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise DataContractError(f"{path}:{lineno}: invalid JSON ({exc})") from exc
-        if not isinstance(record, dict):
-            raise DataContractError(f"{path}:{lineno}: expected a JSON object")
-        missing = [field for field in SIGNAL_FIELDS if field not in record]
-        if missing:
-            raise DataContractError(f"{path}:{lineno}: missing field(s) {missing}")
-        records.append(record)
-    return records
-
-
-def load_signals(path: str | Path) -> pd.DataFrame:
-    """Read canonical JSONL signal vectors into a UTC-indexed frame.
-
-    The frame has ``sentiment_score``, ``article_count``, and ``novelty_flag``
-    columns; ``ticker`` is kept as an attribute (``frame.attrs["ticker"]``) but
-    not as a column, because one file is expected to describe one ticker.
-    """
-    path = Path(path)
-    if not path.is_file():
-        raise DataContractError(f"signals file not found: {path}")
-    records = _records(path)
-    if not records:
-        raise DataContractError(f"{path}: contains no signal vectors")
-
-    frame = pd.DataFrame.from_records(records)
-    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="coerce")
-    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="coerce")
-    frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
-    frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=str(path))
-    frame = frame.sort_index()
-    frame = frame[~frame.index.duplicated(keep="last")]
-    tickers = sorted({str(t) for t in (frame["ticker"] if "ticker" in frame.columns else [])})
-    out = frame.loc[:, list(SIGNAL_COLUMNS)]
-    out.attrs["ticker"] = tickers[0] if len(tickers) == 1 else None
-    out.attrs["tickers"] = tickers
-    return out
-
-
-def write_signals(records: Iterable[dict[str, Any]], path: str | Path) -> Path:
-    """Write already-validated canonical records to JSONL."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps(record, sort_keys=True) for record in records]
-    path.write_text("\n".join(lines) + ("\n" if lines else ""))
-    return path
+from .contract import (
+    PRICE_COLUMNS,
+    SIGNAL_COLUMNS,
+    SIGNAL_FIELDS,
+    TIMESTAMP_COLUMN,
+    utc_index,
+)
+from .prices import load_prices, save_prices
+from .signals import (
+    load_signals,
+    parse_signal_records,
+    signal_frame_from_records,
+    write_signals,
+)
 
 
 def infer_frequency(index: pd.DatetimeIndex) -> str:
@@ -266,3 +148,20 @@ def align(
         if column not in bars.columns:
             bars[column] = np.nan
     return bars.loc[:, ordered]
+
+
+__all__ = [
+    "PRICE_COLUMNS",
+    "SIGNAL_COLUMNS",
+    "SIGNAL_FIELDS",
+    "TIMESTAMP_COLUMN",
+    "align",
+    "infer_frequency",
+    "load_prices",
+    "load_signals",
+    "parse_signal_records",
+    "save_prices",
+    "signal_frame_from_records",
+    "utc_index",
+    "write_signals",
+]

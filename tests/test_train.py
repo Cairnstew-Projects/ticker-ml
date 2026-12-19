@@ -93,6 +93,16 @@ def test_missing_checkpoint_is_actionable(tmp_path: Path) -> None:
         load_checkpoint(tmp_path)
 
 
+def test_corrupt_checkpoint_is_actionable(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "model.pt").write_text("not a checkpoint")
+    with pytest.raises(TickerMLError, match="could not load checkpoint"):
+        load_checkpoint(run)
+
+
 def test_bad_split_name(tmp_path: Path) -> None:
     data = _tiny()
     with pytest.raises(ValueError):

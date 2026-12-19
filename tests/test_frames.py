@@ -147,3 +147,21 @@ def test_signals_missing_field(tmp_path: Path) -> None:
     path.write_text(json.dumps({"ticker": "BTC", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
     with pytest.raises(DataContractError):
         load_signals(path)
+
+
+def test_signals_reject_non_numeric_and_non_boolean_fields(tmp_path: Path) -> None:
+    base = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.1,
+        "article_count": 1,
+        "novelty_flag": False,
+    }
+    bad_score = tmp_path / "bad_score.jsonl"
+    bad_score.write_text(json.dumps({**base, "sentiment_score": "high"}) + "\n")
+    with pytest.raises(DataContractError, match="sentiment_score"):
+        load_signals(bad_score)
+    bad_flag = tmp_path / "bad_flag.jsonl"
+    bad_flag.write_text(json.dumps({**base, "novelty_flag": "false"}) + "\n")
+    with pytest.raises(DataContractError, match="novelty_flag"):
+        load_signals(bad_flag)

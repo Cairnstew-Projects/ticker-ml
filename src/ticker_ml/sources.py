@@ -17,8 +17,13 @@ from typing import Any
 
 import pandas as pd
 
-from .config import Config
-from .data.frames import save_prices, write_signals
+from .config import Config, normalize_timeframe
+from .data.frames import (
+    parse_signal_records,
+    save_prices,
+    signal_frame_from_records,
+    write_signals,
+)
 from .errors import DataContractError, SourceUnavailableError, TickerMLError
 
 TICKERKIT_HINT = (
@@ -124,6 +129,7 @@ def fetch_prices(
     config: Config | None = None,
 ) -> FetchResult:
     """Run ``tickerkit <ticker> --history --json`` and write a canonical CSV."""
+    timeframe = normalize_timeframe(timeframe)
     config = config or Config.from_env()
     binary = resolve_tickerkit(config)
     command = [binary, ticker, "--history", "--timeframe", timeframe, "--json"]
@@ -147,18 +153,7 @@ def fetch_prices(
 
 
 def _signal_frame(records: list[dict[str, Any]]) -> pd.DataFrame:
-    frame = pd.DataFrame.from_records(records)
-    missing = [
-        field
-        for field in ("timestamp", "sentiment_score", "article_count", "novelty_flag")
-        if field not in frame.columns
-    ]
-    if missing:
-        raise DataContractError(f"signal vectors are missing fields: {missing}")
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
-    frame = frame.loc[frame["timestamp"].notna()]
-    frame = frame.set_index("timestamp").sort_index()
-    return frame.loc[:, ["sentiment_score", "article_count", "novelty_flag"]]
+    return signal_frame_from_records(records, source="ticker-news-signals")
 
 
 def fetch_signals(
@@ -192,26 +187,17 @@ def fetch_signals(
         granularity,
     ]
     stdout = _run(command, config.timeout_seconds)
-    records: list[dict[str, Any]] = []
-    for lineno, line in enumerate(stdout.splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise DataContractError(
-                f"ticker-news-signals line {lineno}: invalid JSON ({exc})"
-            ) from exc
-        records.append(record)
+    records = parse_signal_records(stdout, source="ticker-news-signals")
     if not records:
         raise TickerMLError(
             "ticker-news-signals returned no vectors for this window; "
             "the Wayback archive may be sparse — widen the window or use a live pull"
         )
 
+    frame = _signal_frame(records)
     path = Path(out) if out is not None else config.signals_path(ticker)
     write_signals(records, path)
-    return FetchResult(frame=_signal_frame(records), path=path, command=tuple(command))
+    return FetchResult(frame=frame, path=path, command=tuple(command))
 
 
 def available_sources(config: Config | None = None) -> dict[str, str | None]:

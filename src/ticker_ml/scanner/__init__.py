@@ -15,6 +15,7 @@ from .compare import (
     ScanSnapshot,
     compare_scans,
 )
+from .discovery import discover_tickers, ticker_inputs
 from .diversify import (
     CorrelationExclusion,
     ShortlistSelection,
@@ -22,16 +23,7 @@ from .diversify import (
     select_shortlist,
 )
 from .features import TickerFeatures, compute_features
-from .scan import (
-    ScanError,
-    ScanResult,
-    ScanSpec,
-    TickerInput,
-    TickerRank,
-    discover_tickers,
-    run_scan,
-    ticker_inputs,
-)
+from .scan import run_scan
 from .score import (
     DEFAULT_REFERENCE_BARS,
     WEIGHT_PRESETS,
@@ -41,6 +33,7 @@ from .score import (
     score_features,
     weights_for,
 )
+from .types import ScanError, ScanResult, ScanSpec, TickerInput, TickerRank
 
 __all__ = [
     "DEFAULT_REFERENCE_BARS",

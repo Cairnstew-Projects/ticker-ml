@@ -129,6 +129,16 @@ def test_show_missing_run_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "error:" in capsys.readouterr().err
 
 
+def test_show_malformed_metrics_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "metrics.json").write_text(json.dumps({"test": {"n": 3}}))
+    assert main(["show", "--run", str(run)]) == 1
+    assert "invalid metrics" in capsys.readouterr().err
+
+
 def test_doctor_prints_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

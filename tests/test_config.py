@@ -25,6 +25,19 @@ def test_paths_are_data_dir_relative(tmp_path: Path) -> None:
     assert config.run_path("demo") == tmp_path / "runs" / "demo"
 
 
+def test_paths_reject_traversal(tmp_path: Path) -> None:
+    config = Config(data_dir=tmp_path, runs_dir=tmp_path / "runs")
+    with pytest.raises(ValueError, match="invalid timeframe"):
+        config.prices_path("BTC/USD", "../escape")
+    with pytest.raises(ValueError, match="invalid run name"):
+        config.run_path("../escape")
+
+
+def test_config_rejects_nonpositive_timeout() -> None:
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        Config(timeout_seconds=0)
+
+
 def test_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TICKER_ML_DATA_DIR", str(tmp_path / "d"))
     monkeypatch.setenv("TICKER_ML_RUNS_DIR", str(tmp_path / "r"))

@@ -73,6 +73,11 @@ def test_fetch_prices_runs_tickerkit_and_writes_csv(
     assert load_prices(result.path)["close"].tolist() == [1.5, 2.0]
 
 
+def test_fetch_prices_rejects_unsafe_timeframe(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="invalid timeframe"):
+        fetch_prices("BTC/USD", timeframe="../escape", config=Config(data_dir=tmp_path))
+
+
 def test_fetch_prices_rejects_no_candles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: '{"series": []}')
     monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
@@ -120,6 +125,19 @@ def test_fetch_signals_rejects_empty_output(
     monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
     with pytest.raises(TickerMLError, match="no vectors"):
         fetch_signals("BTC", start="2026-01-01", end="2026-01-02", config=Config(data_dir=tmp_path))
+
+
+def test_fetch_signals_validates_before_writing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = '{"ticker":"BTC_USD","timestamp":"2026-01-01T00:00:00Z","sentiment_score":"x",'
+    bad += '"article_count":1,"novelty_flag":false}\n'
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: bad)
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    config = Config(data_dir=tmp_path)
+    with pytest.raises(DataContractError, match="non-numeric"):
+        fetch_signals("BTC/USD", start="2026-01-01", end="2026-01-02", config=config)
+    assert not (tmp_path / "BTC_USD_signals.jsonl").exists()
 
 
 def test_resolve_reports_a_useful_hint(monkeypatch: pytest.MonkeyPatch) -> None:

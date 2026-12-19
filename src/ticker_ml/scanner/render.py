@@ -9,7 +9,7 @@ from ..render import fmt_number
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .diversify import ShortlistSelection
-    from .scan import ScanError, ScanSpec, TickerRank
+    from .types import ScanError, ScanSpec, TickerRank
 
 
 def _pct(value: float, digits: int = 0) -> str:
@@ -19,16 +19,11 @@ def _pct(value: float, digits: int = 0) -> str:
     return f"{value:.{digits}f}"
 
 
-def _share(value: float) -> str:
-    """Format a 0-1 fraction as whole percent."""
+def _fraction(value: float) -> str:
+    """Format a 0-1 fraction (score component or coverage) as whole percent."""
     if value != value:  # NaN
         return "n/a"
     return f"{value * 100.0:.0f}"
-
-
-def _component(value: float) -> str:
-    """Components are 0-1 internally; the table prints whole percent."""
-    return "n/a" if value != value else f"{value * 100.0:.0f}"
 
 
 def _stability(value: float) -> str:
@@ -62,13 +57,13 @@ def scan_table(
         lines.append(
             f"{position:>3} {rank.label:<13} {score.total:>5.1f} "
             + stability_cell
-            + f"{_component(score.liquidity):>3} {_component(score.movement):>3} "
-            f"{_component(score.trend):>3} {_component(score.structure):>3} "
-            f"{_component(score.news):>3} {_component(score.quality):>3} "
+            + f"{_fraction(score.liquidity):>3} {_fraction(score.movement):>3} "
+            f"{_fraction(score.trend):>3} {_fraction(score.structure):>3} "
+            f"{_fraction(score.news):>3} {_fraction(score.quality):>3} "
             f"{fmt_number(features.last_close, 4):>12} "
             f"{_pct(features.realized_vol_pct, 2):>6} "
             f"{_pct(features.autocorrelation, 3):>6} "
-            f"{_share(features.news_coverage):>5} "
+            f"{_fraction(features.news_coverage):>5} "
             f"{'ok' if rank.eligible else 'skip':>6}"
         )
 
