@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -111,6 +112,24 @@ def test_align_aggregates_and_marks_missing() -> None:
     assert frame["signals_missing"].tolist() == pytest.approx([0.0, 1.0, 0.0])
     assert frame["close_return"].iloc[0] == 0.0
     assert frame["close_return"].iloc[1] == pytest.approx(0.01)
+
+
+def test_align_close_volatility_is_trailing_and_causal() -> None:
+    index = list(
+        pd.date_range("2026-01-01", periods=30, freq="h", tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    closes = [100.0 + (i % 5) * (1.0 if i % 2 else -0.5) + i * 0.3 for i in range(30)]
+    prices = _prices(index, closes)
+    frame = align(prices, None)
+    returns = frame["close_return"].to_numpy()
+
+    assert frame["close_volatility"].iloc[:23].tolist() == pytest.approx([0.0] * 23)
+    assert frame["close_volatility"].iloc[23] > 0.0
+    assert frame["close_volatility"].iloc[-1] == pytest.approx(float(np.std(returns[-24:], ddof=0)))
+    truncated = align(prices.iloc[:15], None)
+    assert truncated["close_volatility"].tolist() == pytest.approx(
+        frame["close_volatility"].iloc[:15].tolist()
+    )
 
 
 def test_align_without_signals_neutral_and_flagged() -> None:

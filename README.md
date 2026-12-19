@@ -122,6 +122,9 @@ ticker-ml predict --run runs/cnn-42 --prices data/ETH_USD_1h_prices.csv --split 
 The default feature set is `close,close_return,sentiment_score,article_count,
 novelty_flag,signals_missing`. Hours with no news carry `signals_missing=1` plus
 neutral values, so an absent signal is visible rather than a fake confident zero.
+Any aligned column can be passed to `--features`; notably `close_volatility`
+(trailing 24-bar population std of `close_return`) adds a causal volatility-regime
+input without changing the default set.
 
 ## Scanner
 

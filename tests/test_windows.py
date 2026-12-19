@@ -68,6 +68,11 @@ def test_spec_rejects_bad_fractions() -> None:
         WindowSpec(features=("close", "close"))
 
 
+def test_aligned_volatility_feature_is_trainable(price_frame) -> None:
+    data = build_windows(price_frame, WindowSpec(window=10, features=("close", "close_volatility")))
+    assert data.train.X.shape[-1] == 2
+
+
 def test_default_features_include_the_sentiment_contract() -> None:
     assert "sentiment_score" in DEFAULT_FEATURES
     assert "signals_missing" in DEFAULT_FEATURES
