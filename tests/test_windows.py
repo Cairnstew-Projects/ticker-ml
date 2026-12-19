@@ -68,6 +68,12 @@ def test_spec_rejects_bad_fractions() -> None:
         WindowSpec(features=("close", "close"))
 
 
+def test_target_must_be_one_of_the_features(price_frame) -> None:
+    spec = WindowSpec(window=10, features=("close",), target="close_return")
+    with pytest.raises(DataContractError, match="must be one of the features"):
+        build_windows(price_frame, spec)
+
+
 def test_aligned_volatility_feature_is_trainable(price_frame) -> None:
     data = build_windows(price_frame, WindowSpec(window=10, features=("close", "close_volatility")))
     assert data.train.X.shape[-1] == 2
