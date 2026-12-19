@@ -123,7 +123,8 @@ def test_align_close_volatility_is_trailing_and_causal() -> None:
     frame = align(prices, None)
     returns = frame["close_return"].to_numpy()
 
-    assert frame["close_volatility"].iloc[0] == 0.0
+    assert frame["close_volatility"].iloc[:23].tolist() == pytest.approx([0.0] * 23)
+    assert frame["close_volatility"].iloc[23] > 0.0
     assert frame["close_volatility"].iloc[-1] == pytest.approx(float(np.std(returns[-24:], ddof=0)))
     truncated = align(prices.iloc[:15], None)
     assert truncated["close_volatility"].tolist() == pytest.approx(

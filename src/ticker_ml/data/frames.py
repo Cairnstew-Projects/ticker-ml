@@ -225,7 +225,7 @@ def align(
     bars["close_return"] = bars["close_return"].fillna(0.0)
     bars["close_volatility"] = (
         bars["close_return"]
-        .rolling(window=VOLATILITY_WINDOW, min_periods=1)
+        .rolling(window=VOLATILITY_WINDOW, min_periods=VOLATILITY_WINDOW)
         .std(ddof=0)
         .fillna(0.0)
     )
