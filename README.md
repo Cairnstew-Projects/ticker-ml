@@ -113,7 +113,9 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 
 `ticker-ml train --help` lists the target, model, window, horizon, feature, split, and
 optimiser knobs. `--target` selects which `--features` column to forecast (default
-`close`, so the target must be included in `--features`).
+`close`, so the target must be included in `--features`). The chronological split
+defaults to 70/15/15 and can be changed with `--train-fraction`, `--val-fraction`,
+and `--test-fraction` (they must sum to 1.0).
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn

@@ -168,6 +168,75 @@ def test_train_can_target_a_non_close_feature(
     assert checkpoint.spec.features == ("close", "close_return")
 
 
+def test_train_exposes_split_fractions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    series = make_series(SyntheticSpec(length=260, seed=6)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    run = tmp_path / "run"
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close",
+                "--model",
+                "dense",
+                "--window",
+                "8",
+                "--epochs",
+                "1",
+                "--hidden",
+                "8",
+                "--batch-size",
+                "16",
+                "--train-fraction",
+                "0.6",
+                "--val-fraction",
+                "0.2",
+                "--test-fraction",
+                "0.2",
+                "--out",
+                str(run),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    checkpoint = load_checkpoint(run)
+    assert checkpoint.spec.train_fraction == 0.6
+    assert checkpoint.spec.val_fraction == 0.2
+    assert checkpoint.spec.test_fraction == 0.2
+
+
+def test_train_rejects_bad_split_fractions(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    series = make_series(SyntheticSpec(length=260, seed=6)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close",
+                "--train-fraction",
+                "0.8",
+                "--val-fraction",
+                "0.15",
+                "--test-fraction",
+                "0.15",
+                "--out",
+                str(tmp_path / "run"),
+            ]
+        )
+        == 1
+    )
+    assert "split fractions must sum to 1.0" in capsys.readouterr().err
+
+
 def test_train_rejects_target_outside_features(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
