@@ -1,5 +1,20 @@
 {
   "v": 1,
-  "fingerprints": {},
-  "events": []
+  "fingerprints": {
+    "flow-feature": {
+      "attempts": [
+        {
+          "at": "2026-12-20T23:50:32.087520882Z",
+          "outcome": "pending"
+        }
+      ]
+    }
+  },
+  "events": [
+    {
+      "type": "attempt",
+      "fingerprint": "flow-feature",
+      "at": "2026-12-20T23:50:32.087520882Z"
+    }
+  ]
 }
