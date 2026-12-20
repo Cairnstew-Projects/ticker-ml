@@ -6,7 +6,9 @@
         {
           "issue": 9,
           "at": "2026-12-20T21:18:54.427809396Z",
-          "outcome": "pending"
+          "outcome": "merged",
+          "sha": "cc1c9f80c41f5b83e4dd2a9da381769faadfcd27",
+          "ci": "green"
         }
       ]
     }
@@ -17,6 +19,14 @@
       "fingerprint": "pr-9",
       "issue": 9,
       "at": "2026-12-20T21:18:54.427809396Z"
+    },
+    {
+      "type": "merge",
+      "fingerprint": "pr-9",
+      "issue": 9,
+      "at": "2026-12-20T21:25:38.87531156Z",
+      "sha": "cc1c9f80c41f5b83e4dd2a9da381769faadfcd27",
+      "ci": "green"
     }
   ]
 }
