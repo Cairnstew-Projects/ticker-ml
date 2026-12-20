@@ -64,7 +64,6 @@ jobs:
     secrets: inherit
     with:
       enable-implement: true
-      enable-sweep: false
       enable-gate-on-push: true
       implement-template: "feature"
       oidc-client-id: "sk_f59bb5b6-8a53-4604-86f1-79016403ee75"
