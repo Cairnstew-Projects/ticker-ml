@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ DEFAULT_RUNS_DIR = Path("runs")
 DEFAULT_TIMEOUT_SECONDS = 600.0
 
 _TICKER_SLUG = re.compile(r"[^a-z0-9]+")
+_TIMEFRAME = re.compile(r"[a-z0-9]+")
 
 
 def slugify_ticker(ticker: str) -> str:
@@ -21,6 +23,16 @@ def slugify_ticker(ticker: str) -> str:
     if not slug:
         raise ValueError(f"cannot derive a file name from ticker {ticker!r}")
     return slug.upper()
+
+
+def normalize_timeframe(timeframe: str) -> str:
+    """Normalise a bar timeframe and reject path or glob metacharacters."""
+    cleaned = timeframe.strip().lower()
+    if not _TIMEFRAME.fullmatch(cleaned):
+        raise ValueError(
+            f"invalid timeframe {timeframe!r}; expected letters and digits such as '1h' or '1d'"
+        )
+    return cleaned
 
 
 def utc_stamp() -> str:
@@ -59,12 +71,21 @@ class Config:
     news_signals_bin: str | None = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
 
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be a positive finite number")
+
     @classmethod
     def from_env(cls) -> Config:
         raw_timeout = os.environ.get("TICKER_ML_TIMEOUT")
-        timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
-        if timeout <= 0:
-            raise ValueError("TICKER_ML_TIMEOUT must be positive")
+        try:
+            timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
+        except ValueError as exc:
+            raise ValueError(
+                f"TICKER_ML_TIMEOUT must be a positive number; got {raw_timeout!r}"
+            ) from exc
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError(f"TICKER_ML_TIMEOUT must be a positive finite number; got {timeout!r}")
         return cls(
             data_dir=_path_from_env("TICKER_ML_DATA_DIR", DEFAULT_DATA_DIR),
             runs_dir=_path_from_env("TICKER_ML_RUNS_DIR", DEFAULT_RUNS_DIR),
@@ -74,7 +95,8 @@ class Config:
         )
 
     def prices_path(self, ticker: str, timeframe: str) -> Path:
-        return self.data_dir / f"{slugify_ticker(ticker)}_{timeframe}_prices.csv"
+        slug = slugify_ticker(ticker)
+        return self.data_dir / f"{slug}_{normalize_timeframe(timeframe)}_prices.csv"
 
     def signals_path(self, ticker: str) -> Path:
         return self.data_dir / f"{slugify_ticker(ticker)}_signals.jsonl"

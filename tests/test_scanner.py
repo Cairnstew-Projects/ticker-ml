@@ -15,6 +15,7 @@ import pytest
 
 from ticker_ml.cli import main
 from ticker_ml.data.frames import align, save_prices
+from ticker_ml.errors import DataContractError, TickerMLError
 from ticker_ml.scanner import (
     WEIGHT_PRESETS,
     ScanSpec,
@@ -424,3 +425,31 @@ def test_scan_diff_cli_emits_json(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert code == 0
     result = json.loads(capsys.readouterr().out)
     assert result["changes"][0]["status"] == "same"
+
+
+def test_scan_rejects_invalid_as_of_before_scanning(tmp_path: Path) -> None:
+    with pytest.raises(DataContractError, match="invalid as_of"):
+        run_scan(
+            (),
+            spec=ScanSpec(lookback=10, min_bars=10),
+            out_dir=tmp_path / "scan",
+            as_of="not-a-timestamp",
+        )
+
+
+def test_discover_rejects_glob_metacharacters_in_timeframe(tmp_path: Path) -> None:
+    with pytest.raises(DataContractError, match="invalid timeframe"):
+        discover_tickers(tmp_path, "*")
+
+
+def test_compare_rejects_malformed_saved_scan(tmp_path: Path) -> None:
+    before = tmp_path / "before"
+    after = tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    (before / "scan.json").write_text(
+        json.dumps({"ranking": [{"label": "AAA", "eligible": True, "score": "oops"}]})
+    )
+    (after / "scan.json").write_text(json.dumps({"ranking": []}))
+    with pytest.raises(TickerMLError, match="malformed score"):
+        compare_scans(before, after)

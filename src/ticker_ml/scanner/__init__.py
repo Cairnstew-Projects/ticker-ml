@@ -22,16 +22,7 @@ from .diversify import (
     select_shortlist,
 )
 from .features import TickerFeatures, compute_features
-from .scan import (
-    ScanError,
-    ScanResult,
-    ScanSpec,
-    TickerInput,
-    TickerRank,
-    discover_tickers,
-    run_scan,
-    ticker_inputs,
-)
+from .scan import discover_tickers, run_scan, ticker_inputs
 from .score import (
     DEFAULT_REFERENCE_BARS,
     WEIGHT_PRESETS,
@@ -40,6 +31,13 @@ from .score import (
     ScoreWeights,
     score_features,
     weights_for,
+)
+from .types import (
+    ScanError,
+    ScanResult,
+    ScanSpec,
+    TickerInput,
+    TickerRank,
 )
 
 __all__ = [

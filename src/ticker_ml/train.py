@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -53,8 +54,8 @@ class TrainConfig:
             raise ValueError("epochs must be at least 1")
         if self.batch_size < 1:
             raise ValueError("batch_size must be at least 1")
-        if self.learning_rate <= 0:
-            raise ValueError("learning_rate must be positive")
+        if not math.isfinite(self.learning_rate) or self.learning_rate <= 0:
+            raise ValueError("learning_rate must be a positive finite number")
         if self.patience < 0:
             raise ValueError("patience must be non-negative")
         if min(self.hidden, self.filters, self.kernel) < 1:
@@ -184,15 +185,18 @@ def train(
     inversed back to price units.
     """
     config = config or TrainConfig()
-    out = Path(out_dir) if out_dir is not None else Path("runs") / f"{config.model}-{config.seed}"
-    out.mkdir(parents=True, exist_ok=True)
-
     _seed_everything(config.seed)
-    device = torch.device(config.device)
+    try:
+        device = torch.device(config.device)
+    except (RuntimeError, ValueError) as exc:
+        raise TrainError(f"invalid device {config.device!r}: {exc}") from exc
     if device.type == "cuda" and not torch.cuda.is_available():  # pragma: no cover
         raise TrainError("device='cuda' requested but CUDA is not available")
     if device.type == "mps" and not torch.backends.mps.is_available():  # pragma: no cover
         raise TrainError("device='mps' requested but MPS is not available")
+
+    out = Path(out_dir) if out_dir is not None else Path("runs") / f"{config.model}-{config.seed}"
+    out.mkdir(parents=True, exist_ok=True)
 
     normalizer = Normalizer.fit(data.train.X, data.train.y)
     train_set = _to_tensors(data.train, normalizer)

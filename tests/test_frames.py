@@ -166,3 +166,43 @@ def test_signals_missing_field(tmp_path: Path) -> None:
     path.write_text(json.dumps({"ticker": "BTC", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
     with pytest.raises(DataContractError):
         load_signals(path)
+
+
+def test_write_signals_validates_before_writing(tmp_path: Path) -> None:
+    out = tmp_path / "bad.jsonl"
+    with pytest.raises(DataContractError):
+        write_signals(
+            [{"ticker": "BTC_USD", "timestamp": "2026-01-01T00:00:00Z"}],
+            out,
+        )
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("sentiment_score", "oops"),
+        ("sentiment_score", float("nan")),
+        ("novelty_flag", "false"),
+    ],
+)
+def test_load_signals_rejects_malformed_values(tmp_path: Path, field: str, value: object) -> None:
+    record = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.1,
+        "article_count": 1,
+        "novelty_flag": False,
+    }
+    record[field] = value
+    path = tmp_path / "signals.jsonl"
+    path.write_text(json.dumps(record) + "\n")
+    with pytest.raises(DataContractError):
+        load_signals(path)
+
+
+def test_load_prices_drops_non_finite_close(tmp_path: Path) -> None:
+    path = tmp_path / "prices.csv"
+    path.write_text("timestamp,close\n2026-01-01T00:00:00Z,inf\n2026-01-01T01:00:00Z,2.0\n")
+    loaded = load_prices(path)
+    assert loaded["close"].tolist() == [2.0]

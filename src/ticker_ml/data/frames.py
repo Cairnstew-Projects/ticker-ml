@@ -19,7 +19,8 @@ or run through `nix run` without changing this project.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+import math
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -67,16 +68,15 @@ def load_prices(path: str | Path) -> pd.DataFrame:
             f"{path}: expected at least 'timestamp' and 'close'; got columns {list(raw.columns)}"
         )
 
-    for column in (*PRICE_COLUMNS,):
+    for column in PRICE_COLUMNS:
         if column in raw.columns:
             raw[column] = pd.to_numeric(raw[column], errors="coerce")
 
-    raw["close"] = pd.to_numeric(raw["close"], errors="coerce")
     frame = raw.loc[:, [c for c in (TIMESTAMP_COLUMN, *PRICE_COLUMNS) if c in raw.columns]].copy()
     frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=str(path))
     frame = frame.sort_index()
     frame = frame[~frame.index.duplicated(keep="last")]
-    frame = frame[frame["close"].notna()]
+    frame = frame[frame["close"].notna() & np.isfinite(frame["close"])]
     if frame.empty:
         raise DataContractError(f"{path}: no rows with a numeric close")
     for column in PRICE_COLUMNS:
@@ -102,22 +102,86 @@ def save_prices(frame: pd.DataFrame, path: str | Path) -> Path:
     return path
 
 
-def _records(path: Path) -> list[dict[str, Any]]:
+def validate_signal_record(record: Any, *, location: str) -> dict[str, Any]:
+    """Check one canonical signal record before reading or writing it."""
+    if not isinstance(record, dict):
+        raise DataContractError(f"{location}: expected a JSON object")
+    missing = [field for field in SIGNAL_FIELDS if field not in record]
+    if missing:
+        raise DataContractError(f"{location}: missing field(s) {missing}")
+    raw_timestamp = record[TIMESTAMP_COLUMN]
+    if not isinstance(raw_timestamp, (str, int, float)) or isinstance(raw_timestamp, bool):
+        raise DataContractError(f"{location}: timestamp could not be parsed as ISO-8601")
+    try:
+        stamp = pd.to_datetime(raw_timestamp, utc=True, errors="coerce")
+    except (TypeError, ValueError, OverflowError):
+        stamp = pd.NaT
+    if bool(pd.isna(stamp)):
+        raise DataContractError(f"{location}: timestamp could not be parsed as ISO-8601")
+    for field in ("sentiment_score", "article_count"):
+        value = record[field]
+        if isinstance(value, bool):
+            raise DataContractError(f"{location}: {field} must be a finite number")
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise DataContractError(f"{location}: {field} must be a finite number") from None
+        if not math.isfinite(number):
+            raise DataContractError(f"{location}: {field} must be a finite number")
+    flag = record["novelty_flag"]
+    if not isinstance(flag, (bool, np.bool_)) and not (
+        isinstance(flag, (int, np.integer)) and int(flag) in (0, 1)
+    ):
+        raise DataContractError(f"{location}: novelty_flag must be a boolean or 0/1")
+    return record
+
+
+def parse_signal_lines(
+    text: str,
+    *,
+    location_for: Callable[[int], str],
+) -> list[dict[str, Any]]:
+    """Parse and validate NDJSON signal lines, skipping blank lines."""
     records: list[dict[str, Any]] = []
-    for lineno, line in enumerate(path.read_text().splitlines(), start=1):
+    for lineno, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
+        location = location_for(lineno)
         try:
             record = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise DataContractError(f"{path}:{lineno}: invalid JSON ({exc})") from exc
-        if not isinstance(record, dict):
-            raise DataContractError(f"{path}:{lineno}: expected a JSON object")
-        missing = [field for field in SIGNAL_FIELDS if field not in record]
-        if missing:
-            raise DataContractError(f"{path}:{lineno}: missing field(s) {missing}")
-        records.append(record)
+            raise DataContractError(f"{location}: invalid JSON ({exc})") from exc
+        records.append(validate_signal_record(record, location=location))
     return records
+
+
+def signals_from_records(records: list[dict[str, Any]], *, source: str) -> pd.DataFrame:
+    """Convert validated canonical records into the UTC-indexed signal frame."""
+    if not records:
+        raise DataContractError(f"{source}: contains no signal vectors")
+    validated = [
+        validate_signal_record(record, location=f"{source} record {position}")
+        for position, record in enumerate(records, start=1)
+    ]
+    frame = pd.DataFrame.from_records(validated)
+    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="raise").astype(
+        np.float64
+    )
+    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="raise").astype(
+        np.float64
+    )
+    frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
+    frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=source)
+    frame = frame.sort_index()
+    frame = frame[~frame.index.duplicated(keep="last")]
+    return frame.loc[:, list(SIGNAL_COLUMNS)]
+
+
+def _records(path: Path) -> list[dict[str, Any]]:
+    return parse_signal_lines(
+        path.read_text(),
+        location_for=lambda lineno: f"{path}:{lineno}",
+    )
 
 
 def load_signals(path: str | Path) -> pd.DataFrame:
@@ -134,25 +198,24 @@ def load_signals(path: str | Path) -> pd.DataFrame:
     if not records:
         raise DataContractError(f"{path}: contains no signal vectors")
 
-    frame = pd.DataFrame.from_records(records)
-    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="coerce")
-    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="coerce")
-    frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
-    frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=str(path))
-    frame = frame.sort_index()
-    frame = frame[~frame.index.duplicated(keep="last")]
-    tickers = sorted({str(t) for t in (frame["ticker"] if "ticker" in frame.columns else [])})
-    out = frame.loc[:, list(SIGNAL_COLUMNS)]
+    out = signals_from_records(records, source=str(path))
+    tickers = sorted({str(record["ticker"]) for record in records})
     out.attrs["ticker"] = tickers[0] if len(tickers) == 1 else None
     out.attrs["tickers"] = tickers
     return out
 
 
 def write_signals(records: Iterable[dict[str, Any]], path: str | Path) -> Path:
-    """Write already-validated canonical records to JSONL."""
+    """Validate and write canonical records to JSONL."""
     path = Path(path)
+    items = list(records)
+    for position, record in enumerate(items, start=1):
+        validate_signal_record(record, location=f"{path} record {position}")
+    try:
+        lines = [json.dumps(record, sort_keys=True) for record in items]
+    except (TypeError, ValueError) as exc:
+        raise DataContractError(f"{path}: record is not JSON serializable ({exc})") from exc
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps(record, sort_keys=True) for record in records]
     path.write_text("\n".join(lines) + ("\n" if lines else ""))
     return path
 

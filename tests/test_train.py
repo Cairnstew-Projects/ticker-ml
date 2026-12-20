@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from ticker_ml.data.scale import Normalizer
+from ticker_ml.errors import TickerMLError, TrainError
 from ticker_ml.evaluate import load_checkpoint, predict, predict_split
 from ticker_ml.pipelines import synthetic_dataset, train_dataset
 from ticker_ml.train import TrainConfig, train
@@ -97,3 +98,17 @@ def test_bad_split_name(tmp_path: Path) -> None:
     data = _tiny()
     with pytest.raises(ValueError):
         predict(data, tmp_path, split="holdout")
+
+
+def test_corrupt_checkpoint_is_actionable(tmp_path: Path) -> None:
+    (tmp_path / "model.pt").write_bytes(b"not a torch checkpoint")
+    with pytest.raises(TickerMLError, match="could not load checkpoint"):
+        load_checkpoint(tmp_path)
+
+
+def test_invalid_device_is_a_train_error_without_creating_a_run(tmp_path: Path) -> None:
+    data = _tiny()
+    out = tmp_path / "run"
+    with pytest.raises(TrainError, match="invalid device"):
+        train(data, TrainConfig(model="dense", epochs=1, device="not-a-device"), out)
+    assert not out.exists()

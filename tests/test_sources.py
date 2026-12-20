@@ -148,3 +148,51 @@ def test_signal_frame_requires_fields() -> None:
 
     with pytest.raises(DataContractError):
         _signal_frame([{"timestamp": "2026-01-01T00:00:00Z"}])
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        json.dumps(
+            {
+                "ticker": "BTC_USD",
+                "timestamp": "2026-01-01T00:00:00Z",
+                "sentiment_score": 0.1,
+                "article_count": 1,
+            }
+        ),
+        '["not", "an", "object"]',
+        json.dumps(
+            {
+                "ticker": "BTC_USD",
+                "timestamp": "not-a-timestamp",
+                "sentiment_score": 0.1,
+                "article_count": 1,
+                "novelty_flag": False,
+            }
+        ),
+    ],
+)
+def test_fetch_signals_rejects_bad_records_before_writing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, line: str
+) -> None:
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: line)
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    out = tmp_path / "signals.jsonl"
+    with pytest.raises(DataContractError):
+        fetch_signals(
+            "BTC/USD",
+            start="2026-01-01",
+            end="2026-01-02",
+            out=out,
+            config=Config(data_dir=tmp_path),
+        )
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("timeout", [0.0, -1.0, float("nan"), float("inf")])
+def test_run_rejects_invalid_timeout(timeout: float) -> None:
+    from ticker_ml.sources import _run
+
+    with pytest.raises(ValueError, match="timeout"):
+        _run(["tickerkit"], timeout)

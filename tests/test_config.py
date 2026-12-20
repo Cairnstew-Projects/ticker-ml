@@ -41,3 +41,19 @@ def test_from_env_rejects_bad_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TICKER_ML_TIMEOUT", "0")
     with pytest.raises(ValueError):
         Config.from_env()
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "abc"])
+def test_from_env_rejects_non_finite_or_non_numeric_timeout(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("TICKER_ML_TIMEOUT", raw)
+    with pytest.raises(ValueError):
+        Config.from_env()
+
+
+@pytest.mark.parametrize("bad", ["", "../1h", "1h*", "1/2", "1h 2"])
+def test_prices_path_rejects_unsafe_timeframes(tmp_path: Path, bad: str) -> None:
+    config = Config(data_dir=tmp_path)
+    with pytest.raises(ValueError):
+        config.prices_path("BTC/USD", bad)

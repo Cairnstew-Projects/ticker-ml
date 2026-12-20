@@ -9,7 +9,7 @@ from ..render import fmt_number
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .diversify import ShortlistSelection
-    from .scan import ScanError, ScanSpec, TickerRank
+    from .types import ScanError, ScanSpec, TickerRank
 
 
 def _pct(value: float, digits: int = 0) -> str:

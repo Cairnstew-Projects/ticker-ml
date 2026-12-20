@@ -23,6 +23,8 @@ DEFAULT = ROOT / "notebooks" / "synthetic_lab.ipynb"
 
 
 def validate(path: str | Path, *, timeout: int = 900, kernel: str = "python3") -> int:
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
     notebook = nbformat.read(path, as_version=4)
     client = nbclient.NotebookClient(
         notebook,
@@ -32,7 +34,11 @@ def validate(path: str | Path, *, timeout: int = 900, kernel: str = "python3") -
     )
     try:
         client.execute()
-    except nbclient.exceptions.CellExecutionError as exc:
+    except (
+        nbclient.exceptions.CellExecutionError,
+        nbclient.exceptions.CellTimeoutError,
+        nbclient.exceptions.DeadKernelError,
+    ) as exc:
         failed = next(
             (
                 cell
@@ -57,6 +63,8 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=900, help="seconds per cell")
     parser.add_argument("--kernel", default="python3")
     args = parser.parse_args()
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
     if not Path(args.path).is_file():
         print(f"notebook not found: {args.path}", file=sys.stderr)
         return 2
