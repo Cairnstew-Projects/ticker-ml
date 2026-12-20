@@ -178,9 +178,9 @@ by `.github/workflows/opencode-ci.yml` (events and manual dispatch) and
 
 Schedules (UTC): `opencode-scheduled.yml` daily `37 20 * * *`, harden anchor
 `2026-12-12`, docs day Wednesday. The slots are spread against the other
-opencode-ci repositories. `sweep`, `triage`, `review`, and `fix-ci` are manual
-dispatch tasks; the failure sweep is opt-in and upstream events use repo-connect
-receivers.
+opencode-ci repositories. `triage`, `review`, and `fix-ci` are manual dispatch
+tasks; `failures`/`ci-review` are manual or opt-in schedules, and upstream
+events use repo-connect receivers.
 
 Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
 warning). Auth is GitHub OIDC: the caller passes the production credential and
