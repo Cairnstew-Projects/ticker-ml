@@ -108,6 +108,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
 | `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, optionally write CSV |
+| `ticker-ml profiles` | list the named scanner profiles and their strategy defaults |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
@@ -139,8 +140,16 @@ news flow, data quality).
 ```bash
 ticker-ml scan --data-dir data --timeframe 1h
 ticker-ml scan BTC/USD ETH/USD --preset momentum --top 2
+ticker-ml scan --data-dir data --profile trend_following --top 5
+ticker-ml profiles
 ticker-ml scan --data-dir data --as-of 2026-12-01 --json
 ```
+
+`--preset` changes only the component weights; `--profile` bundles a strategy
+family's weights with its lookback, eligibility floors, stability windows, and
+optional shortlist caps (14 profiles: general, execution, momentum, news,
+trend-following, mean-reversion, breakout, volatility, scalp, swing, position,
+defensive, diversified, data-quality). Explicit flags override profile defaults.
 
 Each run writes `runs/scans/scan-<stamp>/scan.json` and `ranking.csv` with the
 raw features, component scores, skip reasons, and per-file errors, plus

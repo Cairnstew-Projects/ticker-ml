@@ -23,9 +23,11 @@ from .models import MODEL_NAMES
 from .pipelines import prepare_dataset, run_demo, train_dataset
 from .render import metrics_block
 from .scanner import (
+    SCAN_PROFILES,
     WEIGHT_PRESETS,
     ScanSpec,
     compare_scans,
+    profiles_table,
     run_scan,
     ticker_inputs,
     weights_for,
@@ -144,24 +146,51 @@ def cmd_train(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_scan(args: argparse.Namespace) -> int:
-    config = Config.from_env()
-    if args.data_dir is not None:
-        config = replace(config, data_dir=Path(args.data_dir))
-    spec = ScanSpec(
-        lookback=args.lookback,
-        min_bars=args.min_bars,
-        reference_bars=args.reference_bars,
+def _scan_spec_from_args(args: argparse.Namespace) -> ScanSpec:
+    """Resolve a scan spec from a profile (if any) plus explicit CLI overrides."""
+    if args.profile:
+        overrides = {
+            key: value
+            for key, value in (
+                ("lookback", args.lookback),
+                ("min_bars", args.min_bars),
+                ("reference_bars", args.reference_bars),
+                ("windows", args.windows),
+                ("min_dollar_volume", args.min_liquidity),
+                ("max_stale", args.max_stale),
+                ("shortlist", args.shortlist),
+                ("max_correlation", args.max_correlation),
+                ("top", args.top),
+            )
+            if value is not None
+        }
+        return ScanSpec.from_profile(
+            args.profile,
+            timeframe=args.timeframe,
+            frequency=args.frequency,
+            **overrides,
+        )
+    return ScanSpec(
+        lookback=args.lookback if args.lookback is not None else 168,
+        min_bars=args.min_bars if args.min_bars is not None else 200,
+        reference_bars=args.reference_bars if args.reference_bars is not None else 720,
         timeframe=args.timeframe,
         frequency=args.frequency,
-        weights=weights_for(args.preset),
+        weights=weights_for(args.preset or "balanced"),
         min_dollar_volume=args.min_liquidity,
         top=args.top,
-        windows=args.windows,
+        windows=args.windows if args.windows is not None else 1,
         max_stale=args.max_stale,
         shortlist=args.shortlist,
         max_correlation=args.max_correlation,
     )
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    config = Config.from_env()
+    if args.data_dir is not None:
+        config = replace(config, data_dir=Path(args.data_dir))
+    spec = _scan_spec_from_args(args)
     inputs = (
         ticker_inputs(list(args.tickers), timeframe=args.timeframe, config=config)
         if args.tickers
@@ -215,6 +244,15 @@ def cmd_predict(args: argparse.Namespace) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.to_csv(out, date_format="%Y-%m-%dT%H:%M:%SZ")
         print(f"wrote {out}")
+    return 0
+
+
+def cmd_profiles(args: argparse.Namespace) -> int:
+    profiles = list(SCAN_PROFILES.values())
+    if args.json:
+        print(json.dumps([profile.to_dict() for profile in profiles], indent=2))
+        return 0
+    print(profiles_table(profiles))
     return 0
 
 
@@ -345,17 +383,35 @@ def build_parser() -> argparse.ArgumentParser:
         "--data-dir", type=Path, default=None, help="canonical files (default: env/config)"
     )
     scan.add_argument(
-        "--lookback", type=int, default=168, help="trailing bars per feature (default 168)"
+        "--lookback",
+        type=int,
+        default=None,
+        help="trailing bars per feature (default 168, or the profile's value)",
     )
-    scan.add_argument("--min-bars", type=int, default=200, help="eligibility floor (default 200)")
     scan.add_argument(
-        "--reference-bars", type=int, default=720, help="bars for full quality credit"
+        "--min-bars",
+        type=int,
+        default=None,
+        help="eligibility floor (default 200, or the profile's value)",
     )
     scan.add_argument(
+        "--reference-bars",
+        type=int,
+        default=None,
+        help="bars for full quality credit (default 720, or the profile's value)",
+    )
+    weighting = scan.add_mutually_exclusive_group()
+    weighting.add_argument(
+        "--profile",
+        choices=tuple(SCAN_PROFILES),
+        default=None,
+        help="strategy profile supplying weights, lookback, and gates (see `ticker-ml profiles`)",
+    )
+    weighting.add_argument(
         "--preset",
         choices=tuple(WEIGHT_PRESETS),
-        default="balanced",
-        help="component weighting preset (default balanced)",
+        default=None,
+        help="component weighting preset only (default balanced)",
     )
     scan.add_argument(
         "--min-liquidity",
@@ -373,8 +429,9 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--windows",
         type=int,
-        default=1,
-        help="score this many non-overlapping trailing windows for stability (default 1)",
+        default=None,
+        help="score this many non-overlapping trailing windows for stability "
+        "(default 1, or the profile's value)",
     )
     scan.add_argument(
         "--max-stale",
@@ -424,6 +481,12 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
     predict.add_argument("--out", type=Path, default=None, help="write predictions as CSV")
     predict.set_defaults(func=cmd_predict)
+
+    profiles = sub.add_parser(
+        "profiles", help="list the named scanner profiles and their strategy defaults"
+    )
+    profiles.add_argument("--json", action="store_true", help="print the profiles as JSON")
+    profiles.set_defaults(func=cmd_profiles)
 
     show = sub.add_parser("show", help="print a saved run's metrics")
     show.add_argument("--run", type=Path, required=True)

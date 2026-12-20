@@ -9,6 +9,7 @@ from ..render import fmt_number
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .diversify import ShortlistSelection
+    from .profiles import ScanProfile
     from .scan import ScanError, ScanSpec, TickerRank
 
 
@@ -74,6 +75,8 @@ def scan_table(
 
     weights = spec.weights
     lines.append("")
+    if spec.profile is not None:
+        lines.append(f"profile: {spec.profile}")
     lines.append(
         "weights: "
         + "  ".join(
@@ -105,4 +108,43 @@ def scan_table(
     return "\n".join(lines)
 
 
-__all__ = ["scan_table"]
+def _floor(value: float | None) -> str:
+    if value is None:
+        return "-"
+    if value >= 1_000_000:
+        return f"${value / 1_000_000:.1f}M"
+    if value >= 1_000:
+        return f"${value / 1_000:.0f}k"
+    return f"${value:.0f}"
+
+
+def _correlation(value: float | None) -> str:
+    return "-" if value is None else f"{value:.2f}"
+
+
+def profiles_table(profiles: Sequence[ScanProfile]) -> str:
+    """List the defined scanner profiles: knobs plus one-line purpose."""
+    header = (
+        f"{'profile':<16} {'strategy':<15} {'lb':>4} {'min':>4} {'win':>3} "
+        f"{'floor':>6} {'stale':>5} {'short':>5} {'corr':>4}  weights liq/mov/trn/str/nws/qlt"
+    )
+    lines = [header, "-" * len(header)]
+    for profile in profiles:
+        weights = profile.weights
+        weight_cell = "/".join(
+            f"{getattr(weights, name):.2f}"
+            for name in ("liquidity", "movement", "trend", "structure", "news", "quality")
+        )
+        lines.append(
+            f"{profile.name:<16} {profile.strategy:<15} {profile.lookback:>4} "
+            f"{profile.min_bars:>4} {profile.windows:>3} {_floor(profile.min_dollar_volume):>6} "
+            f"{profile.max_stale or '-':>5} "
+            f"{str(profile.shortlist) if profile.shortlist is not None else '-':>5} "
+            f"{_correlation(profile.max_correlation):>4}  "
+            f"{weight_cell}"
+        )
+        lines.append(f"  {profile.description}")
+    return "\n".join(lines)
+
+
+__all__ = ["profiles_table", "scan_table"]

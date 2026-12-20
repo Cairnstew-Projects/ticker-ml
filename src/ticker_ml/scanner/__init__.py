@@ -22,6 +22,8 @@ from .diversify import (
     select_shortlist,
 )
 from .features import TickerFeatures, compute_features
+from .profiles import SCAN_PROFILES, ScanProfile, profile_for
+from .render import profiles_table
 from .scan import (
     ScanError,
     ScanResult,
@@ -44,12 +46,14 @@ from .score import (
 
 __all__ = [
     "DEFAULT_REFERENCE_BARS",
+    "SCAN_PROFILES",
     "WEIGHT_PRESETS",
     "CorrelationExclusion",
     "RankChange",
     "RankSnapshot",
     "ScanComparison",
     "ScanError",
+    "ScanProfile",
     "ScanResult",
     "ScanSnapshot",
     "ScanSpec",
@@ -63,6 +67,8 @@ __all__ = [
     "compare_scans",
     "compute_features",
     "discover_tickers",
+    "profile_for",
+    "profiles_table",
     "return_correlation",
     "run_scan",
     "score_features",
