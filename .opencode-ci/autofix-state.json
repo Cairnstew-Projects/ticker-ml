@@ -1,6 +1,15 @@
 {
   "v": 1,
   "fingerprints": {
+    "pr-10": {
+      "attempts": [
+        {
+          "issue": 10,
+          "at": "2026-12-20T21:34:02.516445314Z",
+          "outcome": "pending"
+        }
+      ]
+    },
     "pr-9": {
       "attempts": [
         {
@@ -27,6 +36,12 @@
       "at": "2026-12-20T21:25:38.87531156Z",
       "sha": "cc1c9f80c41f5b83e4dd2a9da381769faadfcd27",
       "ci": "green"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-10",
+      "issue": 10,
+      "at": "2026-12-20T21:34:02.516445314Z"
     }
   ]
 }
