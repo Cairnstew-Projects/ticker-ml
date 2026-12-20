@@ -113,6 +113,9 @@ def cmd_train(args: argparse.Namespace) -> int:
         horizon=args.horizon,
         target=args.target,
         features=args.features,
+        train_fraction=args.train_fraction,
+        val_fraction=args.val_fraction,
+        test_fraction=args.test_fraction,
     )
     data = prepare_dataset(
         args.prices,
@@ -298,6 +301,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="feature column to forecast; must appear in --features (default close)",
     )
     train.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
+    train.add_argument(
+        "--train-fraction",
+        type=float,
+        default=0.7,
+        help="chronological train split fraction (default 0.7)",
+    )
+    train.add_argument(
+        "--val-fraction",
+        type=float,
+        default=0.15,
+        help="chronological validation split fraction (default 0.15)",
+    )
+    train.add_argument(
+        "--test-fraction",
+        type=float,
+        default=0.15,
+        help="chronological test split fraction (default 0.15)",
+    )
     train.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
     train.add_argument("--epochs", type=int, default=30)
     train.add_argument("--batch-size", type=int, default=64)
