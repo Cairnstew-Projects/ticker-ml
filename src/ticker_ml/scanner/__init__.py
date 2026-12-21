@@ -23,7 +23,7 @@ from .diversify import (
 )
 from .features import TickerFeatures, compute_features
 from .profiles import SCAN_PROFILES, ScanProfile, profile_for
-from .render import profiles_table
+from .render import profiles_table, suite_table
 from .scan import (
     ScanError,
     ScanResult,
@@ -43,12 +43,14 @@ from .score import (
     score_features,
     weights_for,
 )
+from .suite import ProfileSuiteEntry, ScannerSuiteResult, run_profile_suite
 
 __all__ = [
     "DEFAULT_REFERENCE_BARS",
     "SCAN_PROFILES",
     "WEIGHT_PRESETS",
     "CorrelationExclusion",
+    "ProfileSuiteEntry",
     "RankChange",
     "RankSnapshot",
     "ScanComparison",
@@ -57,6 +59,7 @@ __all__ = [
     "ScanResult",
     "ScanSnapshot",
     "ScanSpec",
+    "ScannerSuiteResult",
     "ScoreComponents",
     "ScoreStability",
     "ScoreWeights",
@@ -70,9 +73,11 @@ __all__ = [
     "profile_for",
     "profiles_table",
     "return_correlation",
+    "run_profile_suite",
     "run_scan",
     "score_features",
     "select_shortlist",
+    "suite_table",
     "ticker_inputs",
     "weights_for",
 ]

@@ -28,7 +28,9 @@ from .scanner import (
     ScanSpec,
     compare_scans,
     profiles_table,
+    run_profile_suite,
     run_scan,
+    suite_table,
     ticker_inputs,
     weights_for,
 )
@@ -275,6 +277,38 @@ def cmd_scan(args: argparse.Namespace) -> int:
     print(result.table)
     print(f"\nrun: {result.run_dir}")
     return 0
+
+
+def cmd_scan_suite(args: argparse.Namespace) -> int:
+    config = Config.from_env()
+    if args.data_dir is not None:
+        config = replace(config, data_dir=Path(args.data_dir))
+    inputs = (
+        ticker_inputs(list(args.tickers), timeframe=args.timeframe, config=config)
+        if args.tickers
+        else None
+    )
+    selected = (
+        tuple(part.strip() for part in args.profiles.split(",") if part.strip())
+        if args.profiles
+        else None
+    )
+    result = run_profile_suite(
+        inputs,
+        profiles=selected,
+        timeframe=args.timeframe,
+        frequency=args.frequency,
+        data_dir=config.data_dir,
+        out_dir=args.out,
+        as_of=args.as_of,
+        config=config,
+    )
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(suite_table(result))
+        print(f"\nrun: {result.out_dir}")
+    return 1 if result.failed else 0
 
 
 def cmd_scan_diff(args: argparse.Namespace) -> int:
@@ -590,6 +624,33 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, default=None, help="scan directory (default: runs/scans/...)"
     )
     scan.set_defaults(func=cmd_scan)
+
+    suite = sub.add_parser(
+        "scan-suite",
+        help="run every registered scanner profile over one universe and save JSON results",
+    )
+    suite.add_argument("tickers", nargs="*", help="explicit tickers; omit to scan --data-dir")
+    suite.add_argument(
+        "--timeframe", default="1h", help="bar timeframe used for discovery (default 1h)"
+    )
+    suite.add_argument(
+        "--data-dir", type=Path, default=None, help="canonical files (default: env/config)"
+    )
+    suite.add_argument(
+        "--profiles",
+        default=None,
+        help="comma-separated profile names (default: every profile in SCAN_PROFILES)",
+    )
+    suite.add_argument("--as-of", default=None, help="ignore bars after this ISO-8601 timestamp")
+    suite.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    suite.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="suite directory (default: runs/scans/suite-<stamp>)",
+    )
+    suite.add_argument("--json", action="store_true", help="print the suite payload as JSON")
+    suite.set_defaults(func=cmd_scan_suite)
 
     scan_diff = sub.add_parser(
         "scan-diff", help="compare two saved scan runs (rank movement, entrants, exits)"

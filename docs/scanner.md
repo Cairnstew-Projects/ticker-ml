@@ -53,6 +53,20 @@ files. Use `--out DIR` to choose the directory.
   `new`/`gone`/`eligible`/`ineligible`/`up`/`down`/`same` status. `--json`
   emits the machine-readable comparison. Useful at walk-forward fold
   boundaries (`docs/rl-roadmap.md`).
+- **All-profile suite** — `ticker-ml scan-suite --data-dir data` runs every
+  profile in `SCAN_PROFILES` (or a `--profiles a,b` subset) over one universe.
+  The registry is read at run time, so a new profile is included without
+  editing the runner. Each profile writes `<out>/<profile>/scan.json`,
+  `ranking.csv`, and the shortlist files; `<out>/suite.json` is a
+  self-contained index with every profile's full result and any per-profile
+  error (a failing profile is recorded and the rest still run). The exit code
+  is non-zero when any profile failed. The `scanner-suite` job in
+  `.github/workflows/opencode-scheduled.yml` runs this suite daily with no
+  model spend, fetches the default universe with tickerkit, and uploads the
+  JSON directory as an artifact. The daily `data-quality` job then runs
+  `tools/check_scanner.py` against the canonical database contract, the
+  synthetic all-profile suite, and that artifact, and reports the result
+  explicitly in its `## Scanner check` section.
 
 ## What the score means
 
