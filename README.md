@@ -147,9 +147,9 @@ ticker-ml scan --data-dir data --as-of 2026-12-01 --json
 
 `--preset` changes only the component weights; `--profile` bundles a strategy
 family's weights with its lookback, eligibility floors, stability windows, and
-optional shortlist caps (14 profiles: general, execution, momentum, news,
-trend-following, mean-reversion, breakout, volatility, scalp, swing, position,
-defensive, diversified, data-quality). Explicit flags override profile defaults.
+optional shortlist caps (14 profiles: balanced, liquid, momentum, news,
+trend_following, mean_reversion, breakout, volatility, scalp, swing, position,
+defensive, diversified, data_quality). Explicit flags override profile defaults.
 
 Each run writes `runs/scans/scan-<stamp>/scan.json` and `ranking.csv` with the
 raw features, component scores, skip reasons, and per-file errors, plus
