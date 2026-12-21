@@ -36,36 +36,49 @@ causal trailing `close_return` and `close_volatility` plus `signals_missing`.
 ## 3. Windows (`data/windows.py`)
 
 `WindowSpec` states the task: `window` steps in, `horizon` steps ahead, target,
-features, split fractions. `build_windows` slices the frame contiguously and
-runs the sliding window **inside each slice**. `Split` carries `X`, `y`,
-`last_observed` (the naive forecast), and the target timestamps.
+features, split fractions, and `target_mode` (`"delta"` by default, or legacy
+`"level"`). `build_windows` slices the frame contiguously and runs the sliding
+window **inside each slice**. `Split` carries `X`, `y`, `last_observed` (the
+naive forecast), and the target timestamps. `make_split` builds one split from
+one contiguous slice and is shared with walk-forward evaluation.
 
-## 4. Scaling (`data/scale.py`)
+## 4. Scaling (`data/scale.py`, `data/targets.py`)
 
 `Normalizer.fit(train.X, train.y)` stores per-feature mean/std and target
-mean/std. `inverse_y` returns predictions to price units before scoring. Nothing
-from validation or test enters the transform.
+mean/std. In delta mode the target passed to `fit` is `y - last_observed`, and
+`targets.predictions_to_price` adds `last_observed` back after `inverse_y`.
+Nothing from validation or test enters the transform.
 
 ## 5. Models (`models/`)
 
 `Forecaster` is an `nn.Module` mapping `(batch, window, features)` to
 `(batch,)`. `build_model` is the only registry. The three variants are
-deliberately separate files.
+deliberately separate files; each accepts an optional dropout rate.
 
 ## 6. Training (`train.py`)
 
-Adam + Huber loss (the lecture's choice), early stopping on validation loss,
-best-state restore, then one evaluation per split. A run directory holds
-`model.pt` (state dict + spec + normaliser), `metrics.json`, `history.json`, and
-`run.json` (versions, sample counts, parameter count).
+AdamW + Huber loss (the lecture's choice), optional weight decay, dropout, and
+gradient clipping, early stopping on validation loss, best-state restore, then
+one evaluation per split. A run directory holds `model.pt` (state dict + spec +
+normaliser), `metrics.json`, `history.json`, and `run.json` (versions, sample
+counts, parameter count).
 
-## 7. Presentation
+## 7. Walk-forward evaluation (`walkforward.py`)
+
+`walk_forward` carves the aligned frame into contiguous test folds with a
+validation slice and a purge gap (`window + horizon` bars) between segments, fits
+the normaliser per fold on that fold's training slice only, retrains per seed,
+and reports the fold distribution (median/mean/range skill, beat rate,
+direction). `fold_bounds` is pure and testable; `walkforward_table` owns the
+text output.
+
+## 8. Presentation
 
 `render.py` formats metrics without importing pandas or torch. `cli.py` is thin:
 parse arguments, call a pipeline, print. `evaluate.py` reloads a checkpoint and
 predicts a split for the notebook and ad-hoc inspection.
 
-## 8. Scanner (`scanner/`)
+## 9. Scanner (`scanner/`)
 
 `scan` is a second consumer of the aligned frame, not a second data path. It
 discovers canonical prices files, loads each through `load_prices` /
@@ -87,6 +100,7 @@ it is computed only from bars at or before the scan time. See
 | A model | new `models/*.py`, `MODEL_NAMES`, `build_model`, shape test |
 | A feature | `align`, `WindowSpec.features`, `data/README.md`, an alignment test |
 | A metric | `metrics.Models` + `evaluate`; keep the naive baseline |
+| A fold schedule | `walkforward.fold_bounds`; keep the purge gap and per-fold scaling |
 | A scanner component | `scanner/features.py` + `scanner/score.py`; keep weights summing to 1 |
 | A scanner profile | `scanner/profiles.py` + a registry test; keep weights summing to 1 |
 | A data source | a new adapter in `sources.py` that writes the canonical file |
