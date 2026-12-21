@@ -11,6 +11,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from .diversify import ShortlistSelection
     from .profiles import ScanProfile
     from .scan import ScanError, ScanSpec, TickerRank
+    from .suite import ScannerSuiteResult
 
 
 def _pct(value: float, digits: int = 0) -> str:
@@ -147,4 +148,39 @@ def profiles_table(profiles: Sequence[ScanProfile]) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["profiles_table", "scan_table"]
+def suite_table(suite: ScannerSuiteResult) -> str:
+    """One row per scanner profile; failed profiles show the error instead."""
+    header = (
+        f"{'profile':<16} {'strategy':<15} {'ok':>2} {'scanned':>7} {'eligible':>8} "
+        f"{'top':<13} {'score':>5} {'short':>5} {'errors':>6}"
+    )
+    lines = [header, "-" * len(header)]
+    for entry in suite.profiles:
+        if entry.result is None:
+            lines.append(
+                f"{entry.profile:<16} {entry.strategy:<15} {'no':>2} "
+                f"{'-':>7} {'-':>8} {'-':<13} {'-':>5} {'-':>5} "
+                f"error: {entry.error or 'scan failed'}"
+            )
+            continue
+        result = entry.result
+        top = result.best
+        top_label = top.label if top is not None else "-"
+        top_score = f"{top.score.total:.1f}" if top is not None else "-"
+        lines.append(
+            f"{entry.profile:<16} {entry.strategy:<15} {'yes':>2} "
+            f"{len(result.ranks):>7} {len(result.eligible):>8} {top_label:<13} {top_score:>5} "
+            f"{len(result.shortlist.labels):>5} {len(result.errors):>6}"
+        )
+    lines.append("")
+    lines.append(
+        f"profiles: {len(suite.profiles)}  failed: {len(suite.failed)}  run: {suite.out_dir}"
+    )
+    lines.append(
+        "score is a ranking heuristic over the trailing lookback, not a forecast "
+        "and not a trade recommendation."
+    )
+    return "\n".join(lines)
+
+
+__all__ = ["profiles_table", "scan_table", "suite_table"]

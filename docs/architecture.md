@@ -87,7 +87,10 @@ trailing `lookback` in `features.py`. `score.py` applies six bounded transforms
 and a validated weight vector; `profiles.py` bundles weights with per-strategy
 lookback, gates, stability windows, and shortlist caps; `scan.py` applies the
 eligibility gates, sorts, and writes `scan.json` + `ranking.csv`.
-`scanner/render.py` owns the table.
+`scanner/render.py` owns the table. `scanner/suite.py` runs every registered
+profile over one universe and writes a self-contained `suite.json` next to the
+per-profile outputs; it reads `SCAN_PROFILES` at call time, so a new profile
+joins the daily suite automatically.
 
 The two seams that matter: the score is a triage heuristic (not a forecast) and
 it is computed only from bars at or before the scan time. See

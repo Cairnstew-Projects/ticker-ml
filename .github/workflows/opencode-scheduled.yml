@@ -1,15 +1,35 @@
 name: opencode scheduled
 
 # Explicit daily schedule for this repository's productive model work
-# (implement/feature, harden/verify and weekly docs). The schedule is visible
-# in this repository-owned file and calls the defaults router with fixed
-# explicit schedule-group/mode inputs; the event caller opencode-ci.yml has no crons.
+# (implement/feature, harden/verify and weekly docs), the read-only
+# data-quality proposals action (a sibling job using the local
+# prompts/data-quality.md template), and the static scanner suite (a sibling
+# job, no model spend). The schedule is visible in this repository-owned file
+# and calls the defaults router with fixed explicit schedule-group/mode inputs;
+# the event caller opencode-ci.yml has no crons.
 # See opencode-ci docs/runbook.md for the explicit-schedule allowlist.
 
 on:
   schedule:
     - cron: "37 20 * * *"
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "Focus area for the data-quality action (blank = whole pipeline)"
+        type: string
+        default: ""
+      scanner-tickers:
+        description: "Space-separated scanner tickers (blank = vars.SCANNER_TICKERS or BTC/USD ETH/USD SOL/USD)"
+        type: string
+        default: ""
+      scanner-timeframe:
+        description: "Scanner bar timeframe"
+        type: string
+        default: "1h"
+      scanner-profiles:
+        description: "Comma-separated scanner profiles (blank = every registered profile)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -64,3 +84,412 @@ jobs:
       harden-anchor: "2026-12-12"
       docs-cadence: weekly
       docs-day: Wednesday
+
+  data-quality:
+    name: data quality proposals
+    # Runs after the defaults router (shared usage ledger ordering) and the
+    # static scanner suite (its JSON artifact feeds the preflight report);
+    # !cancelled() keeps it running when a preceding job fails or is skipped.
+    needs: [opencode, scanner-suite]
+    if: >-
+      (vars.OPENCODE_CI_PAUSED != 'true' && vars.OPENCODE_CI_PAUSED != '1') &&
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       !(format('{0}', vars.OPENCODE_AUTOFIX_ENABLED) == 'false' || format('{0}', vars.OPENCODE_AUTOFIX_ENABLED) == '0'))
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+      id-token: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Restore usage ledger
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .opencode-ci/ledger.jsonl
+          key: opencode-ledger-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}-data-quality
+          restore-keys: |
+            opencode-ledger-${{ github.ref_name }}-
+            opencode-ledger-
+
+      - name: Check usage budget
+        id: gate
+        uses: Cairnstew-Projects/opencode-ci@main
+        with:
+          command: gate
+          oidc: true
+          oidc-client-id: sk_f59bb5b6-8a53-4604-86f1-79016403ee75
+          opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
+          exit-on: never
+
+      - name: Set up Python
+        if: steps.gate.outputs.should_run == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install preflight dependencies
+        if: steps.gate.outputs.should_run == 'true'
+        run: pip install "numpy>=1.26" "pandas>=2.2"
+
+      - name: Download daily scanner results
+        id: scanner
+        if: steps.gate.outputs.should_run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/scanner-suite"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "scanner-suite-${GITHUB_RUN_ID}" --dir "$dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Check scanner database, functionality, and action
+        id: preflight
+        if: steps.gate.outputs.should_run == 'true'
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          SCAN_TIMEFRAME: ${{ inputs.scanner-timeframe || '1h' }}
+          SUITE_DIR: ${{ steps.scanner.outputs.dir }}
+          PREFLIGHT_OUT: ${{ runner.temp }}/scanner-preflight.md
+        run: |
+          set -euo pipefail
+          args=(--data-dir data --timeframe "$SCAN_TIMEFRAME" --out "$PREFLIGHT_OUT")
+          if [ -n "${SUITE_DIR:-}" ]; then
+            args+=(--suite-dir "$SUITE_DIR")
+          fi
+          python tools/check_scanner.py "${args[@]}"
+          overall="$(grep -m1 '^OVERALL:' "$PREFLIGHT_OUT" | awk '{print $2}')"
+          echo "overall=${overall:-UNKNOWN}" >> "$GITHUB_OUTPUT"
+          if [ "${overall:-UNKNOWN}" != "PASS" ]; then
+            echo "::warning title=scanner preflight failed::See the preflight report in the data-quality fact sheet."
+          fi
+
+      - name: Build data-quality fact sheet
+        id: prep
+        if: steps.gate.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/data-quality-context.md"
+          {
+            echo "# Data-quality fact sheet"
+            echo
+            echo "Generated: $(date -u +%FT%TZ)"
+            echo
+            echo "## Checkout data files"
+            echo
+            find data -maxdepth 1 -type f | sort | sed 's/^/- /'
+            echo
+            echo "## Deterministic scanner and action preflight"
+            echo
+            cat "$RUNNER_TEMP/scanner-preflight.md"
+            echo
+            echo "## Numbered repository files"
+            for f in \
+              README.md AGENTS.md data/README.md .opencode-ci.json \
+              prompts/data-quality.md .github/workflows/opencode-scheduled.yml \
+              docs/architecture.md docs/evaluation.md docs/scanner.md docs/ml-improvement-plan.md \
+              src/ticker_ml/sources.py src/ticker_ml/data/frames.py src/ticker_ml/data/windows.py \
+              src/ticker_ml/metrics.py src/ticker_ml/render.py src/ticker_ml/train.py \
+              src/ticker_ml/walkforward.py src/ticker_ml/scanner/profiles.py \
+              src/ticker_ml/scanner/suite.py src/ticker_ml/scanner/features.py \
+              src/ticker_ml/scanner/score.py src/ticker_ml/scanner/scan.py \
+              src/ticker_ml/scanner/render.py src/ticker_ml/scanner/diversify.py \
+              src/ticker_ml/scanner/compare.py tools/check_scanner.py; do
+              [ -f "$f" ] || continue
+              printf '\n### %s\n\n```\n' "$f"
+              nl -ba "$f"
+              printf '```\n'
+            done
+            echo
+            echo "## Upstream issues (all states; avoid duplicates)"
+            echo
+            for repo in Cairnstew-Projects/tickerkit Cairnstew-Projects/ticker-news-signals; do
+              echo "### $repo"
+              echo
+              if json="$(curl -fsSL -H 'Accept: application/vnd.github+json' \
+                "https://api.github.com/repos/${repo}/issues?state=all&per_page=50&sort=updated")"; then
+                printf '%s' "$json" | jq -r '
+                  .[] | select(.pull_request == null)
+                  | "- #\(.number) [\(.state)\(if .state_reason then "/" + .state_reason else "" end)] \(.title) [\([.labels[].name] | join(", "))]"
+                ' || echo "(issue list unavailable)"
+              else
+                echo "(issue list unavailable)"
+              fi
+              echo
+            done
+          } > "$out"
+          wc -c "$out"
+          echo "context=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Propose data quality improvements
+        id: run
+        if: steps.gate.outputs.should_run == 'true'
+        uses: Cairnstew-Projects/opencode-ci@main
+        with:
+          command: run
+          prompt-template: data-quality
+          vars: |
+            scope=${{ inputs.scope }}
+          context: ${{ steps.prep.outputs.context }}
+          max-context-bytes: "393216"
+          agent: build
+          artifacts-dir: .opencode-ci/data-quality
+          timeout: 30m
+          oidc: true
+          oidc-client-id: sk_f59bb5b6-8a53-4604-86f1-79016403ee75
+          opencode-api-key: ${{ secrets.OPENCODE_API_KEY }}
+          upload-artifacts: false
+
+      - name: Keep the checkout read-only
+        id: readonly
+        if: steps.gate.outputs.should_run == 'true' && steps.run.outputs.exit_code == '0'
+        run: |
+          set -euo pipefail
+          changed="$(git status --porcelain)"
+          if [ -n "$changed" ]; then
+            echo "::warning title=data-quality changed files::This action is read-only outside .opencode-ci; restoring tracked files and removing untracked files."
+            printf '%s\n' "$changed"
+            git restore --source=HEAD --staged --worktree .
+            git clean -fd
+          fi
+
+      - name: Verify data-quality response contract
+        id: verify
+        if: steps.gate.outputs.should_run == 'true' && steps.run.outputs.exit_code == '0' && steps.run.outputs.response_file != ''
+        env:
+          RESPONSE: ${{ steps.run.outputs.response_file }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for heading in '## Summary' '## Scanner check' '## Input data' '## Output data' '## Upstream' '## Deferred'; do
+            if ! grep -qF "$heading" "$RESPONSE"; then
+              echo "::warning title=data-quality response missing section::${heading}"
+              missing=1
+            fi
+          done
+          if ! grep -qiE '^[[:space:]]*[`*_]*FINDINGS:' "$RESPONSE"; then
+            echo "::warning title=data-quality response missing verdict::FINDINGS: line is absent"
+            missing=1
+          fi
+          spec=".opencode-ci/data-quality/upstream.json"
+          if [ -f "$spec" ]; then
+            if ! python3 - "$spec" <<'PY'
+          import json
+          import sys
+
+          spec = json.load(open(sys.argv[1]))
+          assert spec.get("version") == 1, "version must be 1"
+          links = spec.get("links")
+          assert isinstance(links, list) and links, "links must be a non-empty list"
+          required = ("key", "repo", "kind", "severity", "title", "summary", "evidence")
+          for link in links:
+              for field in required:
+                  assert field in link, f"link missing {field}"
+              repo = link["repo"]
+              assert repo in (
+                  "Cairnstew-Projects/tickerkit",
+                  "Cairnstew-Projects/ticker-news-signals",
+              ), f"unexpected repo {repo}"
+          print(f"upstream.json valid ({len(links)} link(s))")
+          PY
+            then
+              echo "::warning title=data-quality upstream.json invalid::The upstream action will validate it again."
+              missing=1
+            fi
+          fi
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+
+      - name: Publish findings
+        id: publish
+        if: steps.gate.outputs.should_run == 'true' && steps.run.outputs.exit_code == '0' && steps.run.outputs.response_file != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESPONSE: ${{ steps.run.outputs.response_file }}
+          PREFLIGHT: ${{ steps.preflight.outputs.overall }}
+        run: |
+          set -euo pipefail
+          findings=unknown
+          if line="$(grep -m1 -iE '^[[:space:]]*[`*_]*FINDINGS:' "$RESPONSE")"; then
+            findings="$(printf '%s' "$line" \
+              | sed -E 's/^.*FINDINGS:[[:space:]]*//' \
+              | tr -d '`*_:' | tr -d '\r' \
+              | tr '[:upper:]' '[:lower:]' \
+              | awk '{print $1}')"
+          fi
+          {
+            echo "## Data quality proposals"
+            echo
+            cat "$RESPONSE"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$findings" = "none" ] && [ "${PREFLIGHT:-}" = "PASS" ]; then
+            echo "::notice::Data quality review found no new proposals."
+            exit 0
+          fi
+          gh label create data-quality --color 1d76db \
+            --description "Daily data quality and richness proposals" 2>/dev/null || true
+          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --label data-quality --limit 1 --json number --jq '.[0].number // empty')"
+          body="$RUNNER_TEMP/data-quality-body.md"
+          {
+            echo "<!-- opencode-ci:data-quality -->"
+            echo
+            cat "$RESPONSE"
+            echo
+            echo "---"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$body"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            url="$(gh issue create --repo "$GITHUB_REPOSITORY" \
+              --title "Data quality and richness proposals" \
+              --label data-quality --body-file "$body")"
+            issue="${url##*/}"
+          fi
+          echo "issue=$issue" >> "$GITHUB_OUTPUT"
+
+      - name: Mint upstream App token
+        id: app
+        if: vars.OPENCODE_UPSTREAM_MODE == 'file' && steps.publish.outputs.issue != ''
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.OPENCODE_CI_APP_ID }}
+          private-key: ${{ secrets.OPENCODE_CI_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.OPENCODE_UPSTREAM_REPOS }}
+          permission-issues: write
+
+      - name: Publish upstream proposals
+        id: upstream
+        if: steps.gate.outputs.should_run == 'true' && steps.run.outputs.exit_code == '0' && steps.publish.outputs.issue != ''
+        uses: Cairnstew-Projects/opencode-ci/upstream@main
+        continue-on-error: true
+        with:
+          mode: file
+          write-mode: ${{ vars.OPENCODE_UPSTREAM_MODE }}
+          spec: .opencode-ci/data-quality/upstream.json
+          issue: ${{ steps.publish.outputs.issue }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Save usage ledger
+        if: always() && hashFiles('.opencode-ci/ledger.jsonl') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .opencode-ci/ledger.jsonl
+          key: opencode-ledger-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}-data-quality
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: opencode-data-quality-${{ github.run_id }}
+          path: .opencode-ci/data-quality
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Skipped (budget)
+        if: steps.gate.outputs.should_run != 'true'
+        run: |
+          echo "::warning title=data quality skipped::budget=${{ steps.gate.outputs.reason }}"
+
+  scanner-suite:
+    name: daily scanner suite
+    # Static, no model spend. `ticker-ml scan-suite` reads SCAN_PROFILES at run
+    # time, so a newly added profile is picked up without editing this workflow.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SCAN_TIMEFRAME: ${{ inputs.scanner-timeframe || '1h' }}
+      SCAN_TICKERS_INPUT: ${{ inputs.scanner-tickers }}
+      SCAN_PROFILES_INPUT: ${{ inputs.scanner-profiles }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install torch (CPU wheel)
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install ticker-ml
+        run: pip install -e .
+
+      - name: Install tickerkit
+        # Only used by the fetch step; the scanner reads canonical files.
+        run: pip install "git+https://github.com/Cairnstew-Projects/tickerkit.git@main"
+
+      - name: Fetch canonical prices
+        env:
+          REPO_TICKERS: ${{ vars.SCANNER_TICKERS }}
+          DEFAULT_TICKERS: "BTC/USD ETH/USD SOL/USD"
+        shell: bash
+        run: |
+          set -euo pipefail
+          tickers="${SCAN_TICKERS_INPUT:-${REPO_TICKERS:-$DEFAULT_TICKERS}}"
+          echo "universe: $tickers"
+          for ticker in $tickers; do
+            if ! ticker-ml fetch "$ticker" --timeframe "$SCAN_TIMEFRAME"; then
+              echo "::warning title=scanner fetch failed::ticker=${ticker}"
+            fi
+          done
+          if ! compgen -G "data/*_${SCAN_TIMEFRAME}_prices.csv" > /dev/null; then
+            echo "::error title=no scanner data::no canonical prices files were fetched"
+            exit 1
+          fi
+
+      - name: Run scanner suite
+        id: suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          out="runs/scans/suite-${stamp}"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          args=(scan-suite --timeframe "$SCAN_TIMEFRAME" --out "$out")
+          if [ -n "${SCAN_PROFILES_INPUT:-}" ]; then
+            args+=(--profiles "$SCAN_PROFILES_INPUT")
+          fi
+          table="$RUNNER_TEMP/suite-table.txt"
+          status=0
+          if ! ticker-ml "${args[@]}" > "$table"; then
+            status=1
+          fi
+          cat "$table"
+          {
+            echo "## Daily scanner suite"
+            echo
+            echo "Results: \`${out}/suite.json\` (artifact \`scanner-suite-${GITHUB_RUN_ID}\`)"
+            echo
+            echo '```'
+            cat "$table"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload scanner results
+        if: always() && steps.suite.outputs.out != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scanner-suite-${{ github.run_id }}
+          path: ${{ steps.suite.outputs.out }}
+          if-no-files-found: error
+          retention-days: 30
