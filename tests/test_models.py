@@ -43,3 +43,13 @@ def test_dropout_is_supported_without_changing_parameter_count(name: str) -> Non
     assert dropped(torch.randn(4, 12, 3)).shape == (4,)
     with pytest.raises(ValueError, match="dropout"):
         build_model(name, window=12, features=3, dropout=1.0)
+
+
+def test_dropout_preserves_legacy_dense_state_dict_keys() -> None:
+    model = build_model("dense", window=12, features=3, hidden=8, dropout=0.2)
+    assert set(model.state_dict()) == {
+        "net.1.weight",
+        "net.1.bias",
+        "net.3.weight",
+        "net.3.bias",
+    }

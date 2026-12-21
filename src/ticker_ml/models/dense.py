@@ -20,14 +20,17 @@ class DenseForecaster(Forecaster):
             raise ValueError("dropout must be in [0, 1)")
         self.window = window
         self.features = features
+        # Keep the legacy module indices (net.1 / net.3) so pre-dropout
+        # checkpoints still load without key remapping.
         self.net = nn.Sequential(
             nn.Flatten(),
             nn.Linear(window * features, hidden),
             nn.ReLU(),
-            nn.Dropout(dropout),
             nn.Linear(hidden, 1),
         )
+        self.drop = nn.Dropout(dropout)
 
     def forward(self, x: Tensor) -> Tensor:
         batch = as_batch(x)
-        return self.net(batch).squeeze(-1)
+        hidden = self.net[:3](batch)
+        return self.net[3](self.drop(hidden)).squeeze(-1)
