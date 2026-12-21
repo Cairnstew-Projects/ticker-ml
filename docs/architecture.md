@@ -71,12 +71,14 @@ predicts a split for the notebook and ad-hoc inspection.
 discovers canonical prices files, loads each through `load_prices` /
 `load_signals` / `align`, optionally truncates at `--as-of`, and summarises the
 trailing `lookback` in `features.py`. `score.py` applies six bounded transforms
-and a validated weight vector; `scan.py` applies the eligibility gates, sorts,
-and writes `scan.json` + `ranking.csv`. `scanner/render.py` owns the table.
+and a validated weight vector; `profiles.py` bundles weights with per-strategy
+lookback, gates, stability windows, and shortlist caps; `scan.py` applies the
+eligibility gates, sorts, and writes `scan.json` + `ranking.csv`.
+`scanner/render.py` owns the table.
 
 The two seams that matter: the score is a triage heuristic (not a forecast) and
 it is computed only from bars at or before the scan time. See
-[`scanner.md`](scanner.md) for the formulas and the presets.
+[`scanner.md`](scanner.md) for the formulas, presets, and profiles.
 
 ## Extension points
 
@@ -86,5 +88,6 @@ it is computed only from bars at or before the scan time. See
 | A feature | `align`, `WindowSpec.features`, `data/README.md`, an alignment test |
 | A metric | `metrics.Models` + `evaluate`; keep the naive baseline |
 | A scanner component | `scanner/features.py` + `scanner/score.py`; keep weights summing to 1 |
+| A scanner profile | `scanner/profiles.py` + a registry test; keep weights summing to 1 |
 | A data source | a new adapter in `sources.py` that writes the canonical file |
 | An RL environment | `docs/rl-roadmap.md`; reuse `WindowedData` |

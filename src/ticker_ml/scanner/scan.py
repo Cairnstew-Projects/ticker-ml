@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -23,6 +23,7 @@ from ..data.frames import align, load_prices, load_signals
 from ..errors import DataContractError, TickerMLError
 from .diversify import ShortlistSelection, select_shortlist
 from .features import TickerFeatures, compute_features
+from .profiles import SCAN_PROFILES, profile_for
 from .render import scan_table
 from .score import ScoreComponents, ScoreStability, ScoreWeights, score_features
 
@@ -61,8 +62,13 @@ class ScanSpec:
     max_stale: pd.Timedelta | str | None = None
     shortlist: int | None = None
     max_correlation: float | None = None
+    profile: str | None = None
 
     def __post_init__(self) -> None:
+        if self.profile is not None and self.profile not in SCAN_PROFILES:
+            raise ValueError(
+                f"unknown scan profile {self.profile!r}; choose from {sorted(SCAN_PROFILES)}"
+            )
         if self.lookback < 2:
             raise ValueError("lookback must be at least 2")
         if self.min_bars < self.lookback:
@@ -90,9 +96,27 @@ class ScanSpec:
                 raise ValueError("max_stale must be a positive duration")
             object.__setattr__(self, "max_stale", stale)
 
+    @classmethod
+    def from_profile(cls, name: str, **overrides: Any) -> ScanSpec:
+        """Build a spec from a named profile; explicit overrides win.
+
+        Passing a keyword with ``None`` clears that profile default where the
+        field allows it (``min_dollar_volume``, ``max_stale``, ``shortlist``,
+        ``max_correlation``). Unknown override keys raise ``TypeError``.
+        """
+        profile = profile_for(name)
+        values = profile.spec_kwargs()
+        known = {spec_field.name for spec_field in fields(cls)}
+        for key, value in overrides.items():
+            if key not in known:
+                raise TypeError(f"unknown ScanSpec override: {key!r}")
+            values[key] = value
+        return cls(**values)
+
     def to_dict(self) -> dict[str, Any]:
         stale = self.max_stale
         return {
+            "profile": self.profile,
             "lookback": self.lookback,
             "min_bars": self.min_bars,
             "reference_bars": self.reference_bars,

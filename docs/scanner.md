@@ -82,6 +82,91 @@ Presets change the weights (they must sum to 1):
 | `momentum` | 0.15 | 0.25 | 0.35 | 0.15 | 0.05 | 0.05 |
 | `news` | 0.10 | 0.15 | 0.10 | 0.20 | 0.35 | 0.10 |
 
+`--preset` only changes those weights. For the operational setup that fits a
+strategy family, use `--profile` instead: a profile bundles the weight vector
+with a lookback, eligibility floors, stability windows, and optional shortlist
+caps. Explicit flags still win over profile defaults, and `--profile` and
+`--preset` are mutually exclusive. Run `ticker-ml profiles` (or `--json`) to
+list the current definitions, their weight vectors, and their gates.
+
+## Profiles
+
+Fourteen named profiles cover the main triage styles. `lb/min/ref/win` are
+`lookback`, `min_bars`, `reference_bars`, and `windows`; weights are ordered
+`liq/mov/trn/str/nws/qlt`. Gates are `$` median-dollar-volume floors, `stale`
+freshness limits, and `shortlist` / `corr` correlation-aware shortlist caps.
+The bar counts and durations assume the default 1h timeframe; override them
+when scanning daily or 4h data.
+
+| Profile | Strategy | lb/min/ref/win | Gates | Weights |
+|---|---|---|---|---|
+| `balanced` | general due diligence | 168/200/720/1 | none | 25/20/15/15/15/10 |
+| `liquid` | execution / size | 168/200/720/1 | $1.0M, 48h | 45/15/10/10/10/10 |
+| `momentum` | short-horizon continuation | 168/200/720/3 | $250k, 24h, 10, 0.80 | 15/25/35/15/5/5 |
+| `news` | news/sentiment flow | 168/200/720/2 | $100k, 24h | 10/15/10/20/35/10 |
+| `trend_following` | longer-horizon trend persistence | 336/400/720/3 | $500k, 72h, 10, 0.70 | 20/10/35/20/5/10 |
+| `mean_reversion` | short-lookback oscillation | 48/120/240/3 | $250k, 24h | 20/20/5/35/5/15 |
+| `breakout` | range break / expansion | 72/168/336/2 | $250k, 24h | 15/30/25/10/5/15 |
+| `volatility` | high-movement opportunity | 72/168/336/2 | $250k, 24h | 20/35/10/15/5/15 |
+| `scalp` | short-horizon prefilter | 24/96/240/3 | $1.0M, 6h | 35/25/5/10/5/20 |
+| `swing` | multi-day swing | 168/240/720/3 | $250k, 48h, 10, 0.70 | 20/15/25/20/10/10 |
+| `position` | long-horizon study | 336/400/720/3 | $1.0M, 7d, 10, 0.70 | 30/5/30/10/10/15 |
+| `defensive` | lower-turnover quality | 168/200/720/3 | $1.0M, 72h | 30/5/10/15/10/30 |
+| `diversified` | research basket / breadth | 168/200/720/2 | $250k, 48h, 10, 0.70 | 25/20/15/15/15/10 |
+| `data_quality` | research-data completeness | 168/200/720/1 | none | 20/5/5/5/5/60 |
+
+### Research basis and caveats
+
+The profile names follow common strategy families, and the weights/lookbacks
+are starting priors, not validated edges:
+
+- **Momentum / trend-following** reward persistent trailing returns and
+  autocorrelation, with liquidity and quality counterweights. Momentum
+  persistence is a documented cross-asset factor ([Jegadeesh & Titman,
+  1993](https://doi.org/10.1111/j.1540-6261.1993.tb04702.x); [Asness,
+  Moskowitz & Pedersen, *Value and Momentum
+  Everywhere*](https://www.aqr.com/Insights/Research/White-Papers/Value-and-Momentum-Everywhere-Factors)).
+  Because the
+  `trend` and `structure` transforms use absolute values, **direction must be
+  read from the signed `trend_pct` and `autocorrelation` columns** in
+  `ranking.csv`; the score can rank a strong downtrend as highly as a strong
+  uptrend.
+- **Mean reversion** uses a short lookback and weights `structure` and
+  `movement` while downweighting `trend`. The scanner's structure component is
+  `|lag-1 autocorrelation|`, so it scores both persistence and reversal;
+  inspect the signed `autocorrelation` column for negative values and
+  `max_drawdown_pct` to separate a range from a collapse.
+- **Breakout / volatility** tilt toward movement and trend expansion. The
+  canonical files carry no order-book depth, spread, or intra-bar high/low
+  channel state, so these profiles are coarse prefilters; check
+  `realized_vol_pct` and recent bars before calling anything a setup.
+- **Scalp / short-horizon** needs the tightest freshness gate and the highest
+  liquidity floor because fees and slippage dominate. `median_dollar_volume`
+  is a median of reported volume, not proof of executable depth, and a 1h
+  autocorrelation is noisy; do not treat a top rank as a microstructure edge.
+- **News / narrative** credits coverage × sentiment intensity, where sentiment
+  is a documented short-window signal with fast decay ([Tetlock,
+  2007](https://doi.org/10.1111/j.1540-6261.2007.01232.x)). Most
+  altcoins have sparse coverage, and the score ignores the sign of
+  `sentiment_mean` relative to `trend_pct`; join on those signed raw columns
+  before interpreting a catalyst.
+- **Defensive / low-volatility** cannot score low volatility directly because
+  `movement` is monotone increasing in absolute return. It instead downweights
+  movement in favour of liquidity and quality; use `realized_vol_pct` and
+  `max_drawdown_pct` from `ranking.csv` for the actual risk picture. The
+  low-volatility anomaly is summarised in [Frazzini & Pedersen,
+  2014](https://doi.org/10.1016/j.jfineco.2013.10.009).
+- **Position / swing / diversified** reduce one-window and single-factor luck
+  with `windows` stability and correlation-capped shortlists. Diversification
+  here is return-correlation only over the lookback; it has no sector/narrative
+  taxonomy, so inspect the shortlist for clustered beta by hand.
+- **Data quality / research** prioritises bar adequacy and OHLCV completeness
+  for building datasets; it is a hygiene screen, not a candidate ranking.
+
+The component transforms remain bounded and monotone, every weight vector sums
+to 1, and a profile never turns the score into a forecast or a trade
+recommendation. The exact knobs live in `src/ticker_ml/scanner/profiles.py`.
+
 ## Eligibility
 
 A ticker is ranked but marked `skip` when:
