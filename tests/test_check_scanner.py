@@ -50,3 +50,31 @@ def test_check_scanner_reports_a_missing_contract_and_data_dir(tmp_path: Path) -
     text = report.read_text()
     assert "FAIL contract doc missing" in text
     assert "OVERALL: FAIL" in text
+
+
+def test_check_scanner_synthetic_suite_works_for_another_timeframe(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(ROOT / "data" / "README.md", data / "README.md")
+    report = tmp_path / "preflight.md"
+    result = _run("--data-dir", str(data), "--timeframe", "4h", "--out", str(report))
+    assert result.returncode == 0
+    assert "OVERALL: PASS" in result.stdout
+    text = report.read_text()
+    assert "all profiles completed" in text
+    assert "canonical files: none for timeframe '4h'" in text
+
+
+def test_check_scanner_fails_when_the_supplied_suite_artifact_is_missing(
+    tmp_path: Path,
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(ROOT / "data" / "README.md", data / "README.md")
+    report = tmp_path / "preflight.md"
+    missing = tmp_path / "missing-suite"
+    result = _run("--data-dir", str(data), "--suite-dir", str(missing), "--out", str(report))
+    assert result.returncode == 0
+    assert "OVERALL: FAIL" in result.stdout
+    text = report.read_text()
+    assert f"FAIL suite artifact directory not found: {missing}" in text

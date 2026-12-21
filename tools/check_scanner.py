@@ -181,7 +181,7 @@ def _validate_scan_payload(payload: dict[str, Any], *, label: str) -> list[str]:
     return []
 
 
-def _check_synthetic(timeframe: str) -> tuple[list[str], bool]:
+def _check_synthetic() -> tuple[list[str], bool]:
     lines: list[str] = []
     with tempfile.TemporaryDirectory(prefix="scanner-preflight-") as tmp:
         root = Path(tmp)
@@ -192,7 +192,6 @@ def _check_synthetic(timeframe: str) -> tuple[list[str], bool]:
                 data_dir=data,
                 out_dir=suite_dir,
                 as_of=as_of,
-                timeframe=timeframe,
             )
         except (TickerMLError, ValueError) as exc:
             lines.append(f"- FAIL synthetic suite did not run: {exc}")
@@ -232,9 +231,11 @@ def _check_synthetic(timeframe: str) -> tuple[list[str], bool]:
 
 
 def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
-    if suite_dir is None or not suite_dir.is_dir():
-        lines = [f"- latest scanner suite artifact: not available ({suite_dir or 'not supplied'})"]
+    if suite_dir is None:
+        lines = ["- latest scanner suite artifact: not available (not supplied)"]
         return lines, True
+    if not suite_dir.is_dir():
+        return [f"- FAIL suite artifact directory not found: {suite_dir}"], False
     suite_json = suite_dir / "suite.json"
     if not suite_json.is_file():
         return [f"- FAIL suite artifact missing {suite_json}"], False
@@ -390,7 +391,7 @@ def build_report(data_dir: Path, timeframe: str, suite_dir: Path | None) -> tupl
     for title, (lines, ok) in (
         ("Profile registry", _check_profiles()),
         (f"Scanner database (`{data_dir}`)", _check_database(data_dir, timeframe)),
-        ("Scanner functionality (offline synthetic suite)", _check_synthetic(timeframe)),
+        ("Scanner functionality (offline synthetic suite)", _check_synthetic()),
         ("Latest scanner suite artifact", _check_suite_artifact(suite_dir)),
         ("Data-quality action self-check", _check_action()),
     ):
