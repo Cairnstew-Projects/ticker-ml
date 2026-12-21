@@ -16,6 +16,15 @@
           "ci": "green"
         }
       ]
+    },
+    "pr-15": {
+      "attempts": [
+        {
+          "issue": 15,
+          "at": "2026-12-21T01:20:15.154064466Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -38,6 +47,12 @@
       "at": "2026-12-21T00:45:30.826664983Z",
       "sha": "50fb8ebac31fd539eb7b02c2918fda1cb9df4c56",
       "ci": "green"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-15",
+      "issue": 15,
+      "at": "2026-12-21T01:20:15.154064466Z"
     }
   ]
 }
