@@ -111,6 +111,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
 | `ticker-ml walk-forward` | retrain per contiguous fold with purge gap and report skill distribution |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
+| `ticker-ml scan-suite` | run every registered scanner profile over one universe and write JSON results |
 | `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, optionally write CSV |
 | `ticker-ml profiles` | list the named scanner profiles and their strategy defaults |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
@@ -158,6 +159,7 @@ ticker-ml scan BTC/USD ETH/USD --preset momentum --top 2
 ticker-ml scan --data-dir data --profile trend_following --top 5
 ticker-ml profiles
 ticker-ml scan --data-dir data --as-of 2026-12-01 --json
+ticker-ml scan-suite --data-dir data --out runs/scans/suite-$(date -u +%Y%m%dT%H%M%SZ)
 ```
 
 `--preset` changes only the component weights; `--profile` bundles a strategy
@@ -165,6 +167,13 @@ family's weights with its lookback, eligibility floors, stability windows, and
 optional shortlist caps (14 profiles: balanced, liquid, momentum, news,
 trend_following, mean_reversion, breakout, volatility, scalp, swing, position,
 defensive, diversified, data_quality). Explicit flags override profile defaults.
+
+`ticker-ml scan-suite` runs **every** profile registered in `SCAN_PROFILES` (or
+a comma-separated `--profiles` subset) against the same universe. It reads the
+registry at run time, so a newly added profile is picked up without editing the
+runner. Each profile writes `<out>/<profile>/scan.json` (plus `ranking.csv` and
+the shortlist files), and the suite writes a self-contained `<out>/suite.json`
+with the full result of every profile plus any per-profile error.
 
 Each run writes `runs/scans/scan-<stamp>/scan.json` and `ranking.csv` with the
 raw features, component scores, skip reasons, and per-file errors, plus
@@ -185,7 +194,14 @@ caveats are in [`docs/scanner.md`](docs/scanner.md).
 ### Automation
 
 GitHub Actions runs lint, typecheck, and the offline suite
-(`.github/workflows/ci.yml`) and executes the notebook on a schedule. Headless
+(`.github/workflows/ci.yml`) and executes the notebook on a schedule. The
+daily scanner job (`scanner-suite` in
+`.github/workflows/opencode-scheduled.yml`, no model spend) fetches the
+canonical universe with tickerkit, runs `ticker-ml scan-suite` over every
+registered profile, and uploads the JSON results (`suite.json` plus each
+profile's `scan.json`) as the `scanner-suite-<run_id>` artifact. Override the
+ticker list with the `SCANNER_TICKERS` repository variable or the dispatch
+input. Headless
 [opencode-ci](https://github.com/Cairnstew-Projects/opencode-ci) automation is applied
 by `.github/workflows/opencode-ci.yml` (events and manual dispatch) and
 `.github/workflows/opencode-scheduled.yml` (explicit daily schedule,
@@ -196,6 +212,7 @@ by `.github/workflows/opencode-ci.yml` (events and manual dispatch) and
 | implement (`feature` template) | daily — recommend and implement one small feature PR |
 | harden + verify | daily on the anchored every-other-day cadence — harden + verify PR |
 | docs | daily on Wednesdays UTC — documentation drift PR |
+| data quality (`data-quality` template) | daily — deterministic preflight of the scanner database, scanner functionality, and the action itself, plus read-only proposals for input/output data quality and richness; proposals are recorded on a `data-quality` tracking issue and upstream requests filed for `tickerkit` and `ticker-news-signals` |
 | failure sweep + `ci-review` | manual dispatch or repository-owned opt-in schedule — file/update CI failure issues, budget-gated review |
 | issue fix/triage | issues / `opencode-fix` label / manual |
 | PR review | PR opened/synchronised, or dispatched by bot workflows |
@@ -203,10 +220,20 @@ by `.github/workflows/opencode-ci.yml` (events and manual dispatch) and
 | gate | push to `main`, manual — budget check only |
 
 Schedules (UTC): `opencode-scheduled.yml` daily `37 20 * * *`, harden anchor
-`2026-12-12`, docs day Wednesday. The slots are spread against the other
-opencode-ci repositories. `triage`, `review`, and `fix-ci` are manual dispatch
-tasks; `failures`/`ci-review` are manual or opt-in schedules, and upstream
-events use repo-connect receivers.
+`2026-12-12`, docs day Wednesday. The same daily workflow also runs the
+read-only `data-quality` proposals job (`prompts/data-quality.md`); it
+records local proposals on a `data-quality` issue and files upstream requests
+for `tickerkit` / `ticker-news-signals` through the configured `propose` flow.
+Before the model runs, `tools/check_scanner.py` builds a deterministic preflight
+of the scanner database (`data/README.md` contract plus canonical files),
+scanner functionality (profile registry, synthetic offline suite, and the
+daily scanner-suite artifact), and the data-quality action's own prompt,
+config, and workflow wiring; the model reports on that check and audits the
+action itself. The workflow also runs the static `scanner-suite` job, which
+needs no OpenCode budget.
+The slots are spread against the other opencode-ci repositories. `triage`,
+`review`, and `fix-ci` are manual dispatch tasks; `failures`/`ci-review` are
+manual or opt-in schedules, and upstream events use repo-connect receivers.
 
 Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
 warning). Auth is GitHub OIDC: the caller passes the production credential and
@@ -222,7 +249,7 @@ src/ticker_ml/
   config.py       environment + paths
   sources.py      subprocess seam: tickerkit and ticker-news-signals
   data/           canonical files, alignment, scaling, sliding windows, target framing
-  scanner/        universe discovery, features, scoring, ranking
+  scanner/        universe discovery, features, scoring, ranking, suite runner
   models/         dense / cnn / lstm, one concept per module
   metrics.py      MAE, RMSE, MAPE, sMAPE, naive skill, direction
   train.py        training loop, regularisation, early stopping, checkpoints
@@ -234,7 +261,7 @@ examples/         synthetic benchmark, crypto training, data inspection
 tests/            offline suite
 notebooks/        generated Week 9 lab notebook
 docs/             architecture, evaluation, scanner formulas, ML plan, RL seam
-prompts/          opencode-ci feature prompt
+prompts/          opencode-ci feature and data-quality prompts
 ```
 
 ## Testing
