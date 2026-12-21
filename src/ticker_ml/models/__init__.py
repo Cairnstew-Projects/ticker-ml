@@ -18,14 +18,21 @@ def build_model(
     hidden: int = 64,
     filters: int = 32,
     kernel: int = 7,
+    dropout: float = 0.0,
 ) -> Forecaster:
     """Construct a forecaster from its registry name."""
     if name == "dense":
-        return DenseForecaster(window=window, features=features, hidden=hidden)
+        return DenseForecaster(window=window, features=features, hidden=hidden, dropout=dropout)
     if name == "cnn":
-        return CNNForecaster(window=window, features=features, filters=filters, kernel=kernel)
+        return CNNForecaster(
+            window=window,
+            features=features,
+            filters=filters,
+            kernel=kernel,
+            dropout=dropout,
+        )
     if name == "lstm":
-        return LSTMForecaster(features=features, hidden=hidden)
+        return LSTMForecaster(features=features, hidden=hidden, dropout=dropout)
     raise ValueError(f"unknown model {name!r}; choose from {MODEL_NAMES}")
 
 

@@ -11,6 +11,7 @@ import pandas as pd
 import torch
 
 from .data.scale import Normalizer
+from .data.targets import predictions_to_price
 from .data.windows import Split, WindowedData, WindowSpec
 from .errors import TickerMLError
 from .models import build_model
@@ -46,6 +47,7 @@ def load_checkpoint(run_dir: str | Path) -> Checkpoint:
         hidden=int(config.get("hidden", 64)),
         filters=int(config.get("filters", 32)),
         kernel=int(config.get("kernel", 7)),
+        dropout=float(config.get("dropout", 0.0)),
     )
     model.load_state_dict(payload["state_dict"])
     model.eval()
@@ -72,7 +74,12 @@ def predict_split(
         batch = X[start : start + batch_size]
         outputs.append(checkpoint.model(batch).detach().cpu().numpy())
     scaled = np.concatenate(outputs) if outputs else np.empty(0, dtype=np.float64)
-    predictions = checkpoint.normalizer.inverse_y(scaled)
+    predictions = predictions_to_price(
+        scaled,
+        split.last_observed,
+        checkpoint.normalizer,
+        checkpoint.spec.target_mode,
+    )
     if predictions.shape != split.y.shape:
         raise TickerMLError("checkpoint produced a different number of predictions than the split")
     frame = pd.DataFrame(

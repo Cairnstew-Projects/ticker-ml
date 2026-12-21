@@ -5,12 +5,26 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import pandas as pd
+
 from .config import Config, utc_stamp
 from .data.frames import align, load_prices, load_signals
 from .data.windows import WindowedData, WindowSpec, build_windows
 from .render import comparison_table
 from .synthetic import SyntheticSpec, make_series
 from .train import RunResult, TrainConfig, train
+
+
+def prepare_frame(
+    prices_path: str | Path,
+    signals_path: str | Path | None = None,
+    *,
+    frequency: str | None = None,
+) -> pd.DataFrame:
+    """Load canonical files and align them without building supervised splits."""
+    prices = load_prices(prices_path)
+    signals = load_signals(signals_path) if signals_path is not None else None
+    return align(prices, signals, frequency=frequency)
 
 
 def prepare_dataset(
@@ -21,10 +35,7 @@ def prepare_dataset(
     frequency: str | None = None,
 ) -> WindowedData:
     """Load canonical files, align them, and build the supervised splits."""
-    prices = load_prices(prices_path)
-    signals = load_signals(signals_path) if signals_path is not None else None
-    frame = align(prices, signals, frequency=frequency)
-    return build_windows(frame, spec)
+    return build_windows(prepare_frame(prices_path, signals_path, frequency=frequency), spec)
 
 
 def synthetic_dataset(

@@ -16,6 +16,7 @@ from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from .data.scale import Normalizer
+from .data.targets import predictions_to_price, target_values
 from .data.windows import Split, WindowedData, WindowSpec
 from .errors import TrainError
 from .metrics import Metrics, evaluate
@@ -45,6 +46,9 @@ class TrainConfig:
     filters: int = 32
     kernel: int = 7
     device: str = "cpu"
+    weight_decay: float = 0.0
+    dropout: float = 0.0
+    grad_clip: float = 0.0
 
     def __post_init__(self) -> None:
         if self.model not in MODEL_NAMES:
@@ -59,6 +63,12 @@ class TrainConfig:
             raise ValueError("patience must be non-negative")
         if min(self.hidden, self.filters, self.kernel) < 1:
             raise ValueError("hidden, filters, and kernel must be positive")
+        if self.weight_decay < 0:
+            raise ValueError("weight_decay must be non-negative")
+        if not 0.0 <= self.dropout < 1.0:
+            raise ValueError("dropout must be in [0, 1)")
+        if self.grad_clip < 0:
+            raise ValueError("grad_clip must be non-negative")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -76,6 +86,9 @@ class TrainConfig:
             filters=int(data.get("filters", 32)),
             kernel=int(data.get("kernel", 7)),
             device=str(data.get("device", "cpu")),
+            weight_decay=float(data.get("weight_decay", 0.0)),
+            dropout=float(data.get("dropout", 0.0)),
+            grad_clip=float(data.get("grad_clip", 0.0)),
         )
 
 
@@ -96,10 +109,10 @@ class RunResult:
         return self.metrics["test"]
 
 
-def _to_tensors(split: Split, normalizer: Normalizer) -> TensorDataset:
+def _to_tensors(split: Split, normalizer: Normalizer, spec: WindowSpec) -> TensorDataset:
     X = torch.as_tensor(normalizer.transform_X(split.X), dtype=torch.float32)
-    y = torch.as_tensor(normalizer.transform_y(split.y), dtype=torch.float32)
-    return TensorDataset(X, y)
+    y = torch.as_tensor(normalizer.transform_y(target_values(split, spec.target_mode)))
+    return TensorDataset(X, y.to(dtype=torch.float32))
 
 
 def _loader(
@@ -126,6 +139,7 @@ def _epoch_loss(
     device: torch.device,
     *,
     optimizer: torch.optim.Optimizer | None = None,
+    grad_clip: float = 0.0,
 ) -> float:
     total = 0.0
     count = 0
@@ -140,6 +154,8 @@ def _epoch_loss(
         loss = criterion(predictions, targets)
         if training:
             loss.backward()
+            if grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
             optimizer.step()
         total += float(loss.detach()) * features.shape[0]
         count += int(features.shape[0])
@@ -167,8 +183,14 @@ def _score(
     split: Split,
     predictions_scaled: np.ndarray,
     normalizer: Normalizer,
+    spec: WindowSpec,
 ) -> Metrics:
-    predictions = normalizer.inverse_y(predictions_scaled)
+    predictions = predictions_to_price(
+        predictions_scaled,
+        split.last_observed,
+        normalizer,
+        spec.target_mode,
+    )
     return evaluate(split.y, predictions, split.last_observed)
 
 
@@ -194,10 +216,13 @@ def train(
     if device.type == "mps" and not torch.backends.mps.is_available():  # pragma: no cover
         raise TrainError("device='mps' requested but MPS is not available")
 
-    normalizer = Normalizer.fit(data.train.X, data.train.y)
-    train_set = _to_tensors(data.train, normalizer)
-    val_set = _to_tensors(data.val, normalizer)
-    test_set = _to_tensors(data.test, normalizer)
+    normalizer = Normalizer.fit(
+        data.train.X,
+        target_values(data.train, data.spec.target_mode),
+    )
+    train_set = _to_tensors(data.train, normalizer, data.spec)
+    val_set = _to_tensors(data.val, normalizer, data.spec)
+    test_set = _to_tensors(data.test, normalizer, data.spec)
 
     train_loader = _loader(train_set, batch_size=config.batch_size, shuffle=True, seed=config.seed)
     val_loader = _loader(val_set, batch_size=config.batch_size, shuffle=False)
@@ -209,8 +234,13 @@ def train(
         hidden=config.hidden,
         filters=config.filters,
         kernel=config.kernel,
+        dropout=config.dropout,
     ).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=config.learning_rate)
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=config.learning_rate,
+        weight_decay=config.weight_decay,
+    )
     criterion = nn.HuberLoss()
 
     history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
@@ -220,7 +250,14 @@ def train(
     stale_epochs = 0
 
     for epoch in range(1, config.epochs + 1):
-        train_loss = _epoch_loss(model, train_loader, criterion, device, optimizer=optimizer)
+        train_loss = _epoch_loss(
+            model,
+            train_loader,
+            criterion,
+            device,
+            optimizer=optimizer,
+            grad_clip=config.grad_clip,
+        )
         val_loss = _epoch_loss(model, val_loader, criterion, device)
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
@@ -245,7 +282,7 @@ def train(
             batch_size=config.batch_size,
             device=device,
         )
-        return _score(split, scaled, normalizer)
+        return _score(split, scaled, normalizer, data.spec)
 
     metrics = {
         "train": score(data.train, train_set),

@@ -14,13 +14,13 @@ import torch
 
 from . import __version__
 from .config import Config
-from .data.windows import DEFAULT_FEATURES, WindowSpec
+from .data.windows import DEFAULT_FEATURES, TARGET_MODES, WindowSpec
 from .errors import TickerMLError
 from .evaluate import load_checkpoint, predict_split
 from .metrics import Metrics
 from .metrics import evaluate as evaluate_predictions
 from .models import MODEL_NAMES
-from .pipelines import prepare_dataset, run_demo, train_dataset
+from .pipelines import prepare_dataset, prepare_frame, run_demo, train_dataset
 from .render import metrics_block
 from .scanner import (
     SCAN_PROFILES,
@@ -34,6 +34,7 @@ from .scanner import (
 )
 from .sources import available_sources, fetch_prices, fetch_signals
 from .train import TrainConfig
+from .walkforward import WalkForwardSpec, walk_forward, walkforward_table
 
 MODEL_CHOICES = ", ".join(MODEL_NAMES)
 
@@ -53,6 +54,16 @@ def _features_tuple(raw: str) -> tuple[str, ...]:
     if not names:
         raise argparse.ArgumentTypeError("at least one feature name is required")
     return names
+
+
+def _seeds_tuple(raw: str) -> tuple[int, ...]:
+    try:
+        seeds = tuple(int(part.strip()) for part in raw.split(",") if part.strip())
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"seeds must be integers: {raw!r}") from exc
+    if not seeds:
+        raise argparse.ArgumentTypeError("at least one seed is required")
+    return seeds
 
 
 def _print_run(result) -> None:  # type: ignore[no-untyped-def]
@@ -118,6 +129,7 @@ def cmd_train(args: argparse.Namespace) -> int:
         train_fraction=args.train_fraction,
         val_fraction=args.val_fraction,
         test_fraction=args.test_fraction,
+        target_mode=args.target_mode,
     )
     data = prepare_dataset(
         args.prices,
@@ -136,6 +148,9 @@ def cmd_train(args: argparse.Namespace) -> int:
         filters=args.filters,
         kernel=args.kernel,
         device=args.device,
+        weight_decay=args.weight_decay,
+        dropout=args.dropout,
+        grad_clip=args.grad_clip,
     )
     print(
         f"dataset: {len(data.train)}/{len(data.val)}/{len(data.test)} train/val/test samples "
@@ -143,6 +158,52 @@ def cmd_train(args: argparse.Namespace) -> int:
     )
     result = train_dataset(data, config, out_dir=args.out, name=args.name)
     _print_run(result)
+    return 0
+
+
+def cmd_walk_forward(args: argparse.Namespace) -> int:
+    spec = WindowSpec(
+        window=args.window,
+        horizon=args.horizon,
+        target=args.target,
+        features=args.features,
+        target_mode=args.target_mode,
+    )
+    frame = prepare_frame(args.prices, args.signals, frequency=args.frequency)
+    config = TrainConfig(
+        model=args.model,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        patience=args.patience,
+        hidden=args.hidden,
+        filters=args.filters,
+        kernel=args.kernel,
+        device=args.device,
+        weight_decay=args.weight_decay,
+        dropout=args.dropout,
+        grad_clip=args.grad_clip,
+    )
+    wf_spec = WalkForwardSpec(
+        folds=args.folds,
+        val_bars=args.val_bars,
+        min_train_bars=args.min_train_bars,
+        train_bars=args.train_bars,
+        purge_bars=args.purge_bars,
+    )
+    result = walk_forward(
+        frame,
+        spec,
+        config,
+        wf_spec=wf_spec,
+        seeds=args.seeds,
+        out_dir=args.out,
+    )
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+        return 0
+    print(walkforward_table(result))
+    print(f"\nrun: {result.out_dir}")
     return 0
 
 
@@ -358,6 +419,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="chronological test split fraction (default 0.15)",
     )
     train.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    train.add_argument(
+        "--target-mode",
+        choices=TARGET_MODES,
+        default="delta",
+        help="forecast the raw level or the delta from the last observed bar (default delta)",
+    )
     train.add_argument("--epochs", type=int, default=30)
     train.add_argument("--batch-size", type=int, default=64)
     train.add_argument("--learning-rate", type=float, default=1e-3)
@@ -367,9 +434,70 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--filters", type=int, default=32)
     train.add_argument("--kernel", type=int, default=7)
     train.add_argument("--device", default="cpu")
+    train.add_argument("--weight-decay", type=float, default=0.0)
+    train.add_argument("--dropout", type=float, default=0.0)
+    train.add_argument("--grad-clip", type=float, default=0.0)
     train.add_argument("--out", type=Path, default=None)
     train.add_argument("--name", default=None, help="run directory name under runs/")
     train.set_defaults(func=cmd_train)
+
+    walk = sub.add_parser(
+        "walk-forward",
+        help="train and score one model across contiguous walk-forward folds",
+    )
+    walk.add_argument("--prices", type=Path, required=True)
+    walk.add_argument("--signals", type=Path, default=None)
+    walk.add_argument("--model", choices=MODEL_NAMES, default="lstm")
+    walk.add_argument("--window", type=int, default=45)
+    walk.add_argument("--horizon", type=int, default=1)
+    walk.add_argument(
+        "--target",
+        default="close",
+        help="feature column to forecast; must appear in --features (default close)",
+    )
+    walk.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
+    walk.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    walk.add_argument(
+        "--target-mode",
+        choices=TARGET_MODES,
+        default="delta",
+        help="forecast the raw level or the delta from the last observed bar (default delta)",
+    )
+    walk.add_argument("--folds", type=int, default=4)
+    walk.add_argument("--val-bars", type=int, default=500)
+    walk.add_argument("--min-train-bars", type=int, default=2000)
+    walk.add_argument(
+        "--train-bars",
+        type=int,
+        default=None,
+        help="rolling training window in bars (default: expanding from the start)",
+    )
+    walk.add_argument(
+        "--purge-bars",
+        type=int,
+        default=None,
+        help="gap between segments in bars (default: window + horizon)",
+    )
+    walk.add_argument(
+        "--seeds",
+        type=_seeds_tuple,
+        default=(42,),
+        help="comma-separated seeds to repeat every fold (default 42)",
+    )
+    walk.add_argument("--epochs", type=int, default=30)
+    walk.add_argument("--batch-size", type=int, default=64)
+    walk.add_argument("--learning-rate", type=float, default=1e-3)
+    walk.add_argument("--patience", type=int, default=5)
+    walk.add_argument("--hidden", type=int, default=64)
+    walk.add_argument("--filters", type=int, default=32)
+    walk.add_argument("--kernel", type=int, default=7)
+    walk.add_argument("--device", default="cpu")
+    walk.add_argument("--weight-decay", type=float, default=0.0)
+    walk.add_argument("--dropout", type=float, default=0.0)
+    walk.add_argument("--grad-clip", type=float, default=0.0)
+    walk.add_argument("--out", type=Path, default=None)
+    walk.add_argument("--json", action="store_true", help="print the full payload as JSON")
+    walk.set_defaults(func=cmd_walk_forward)
 
     scan = sub.add_parser(
         "scan",

@@ -14,13 +14,24 @@ class CNNForecaster(Forecaster):
     positive kernel, so an even kernel (e.g. 4) cannot silently shorten it.
     """
 
-    def __init__(self, *, window: int, features: int, filters: int = 32, kernel: int = 7) -> None:
+    def __init__(
+        self,
+        *,
+        window: int,
+        features: int,
+        filters: int = 32,
+        kernel: int = 7,
+        dropout: float = 0.0,
+    ) -> None:
         super().__init__()
         if window < 1 or features < 1 or filters < 1 or kernel < 1:
             raise ValueError("window, features, filters, and kernel must be positive")
+        if not 0.0 <= dropout < 1.0:
+            raise ValueError("dropout must be in [0, 1)")
         self.window = window
         self.features = features
         self.conv = nn.Conv1d(features, filters, kernel_size=kernel, padding="same")
+        self.drop = nn.Dropout(dropout)
         self.head = nn.Sequential(
             nn.ReLU(),
             nn.Flatten(),
@@ -31,4 +42,4 @@ class CNNForecaster(Forecaster):
         batch = as_batch(x)
         # (batch, window, features) -> (batch, features, window)
         convolved = self.conv(batch.transpose(1, 2))
-        return self.head(convolved).squeeze(-1)
+        return self.head(self.drop(convolved)).squeeze(-1)

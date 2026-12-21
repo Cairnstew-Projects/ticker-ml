@@ -34,6 +34,8 @@ SIGNAL_COLUMNS = ("sentiment_score", "article_count", "novelty_flag")
 
 TIMESTAMP_COLUMN = "timestamp"
 VOLATILITY_WINDOW = 24
+MOMENTUM_WINDOW = 24
+VOLUME_WINDOW = 24
 
 
 def _utc_index(values: Any, *, source: str) -> pd.DatetimeIndex:
@@ -203,6 +205,13 @@ def align(
     ``close_volatility`` is the population standard deviation of the trailing
     ``VOLATILITY_WINDOW`` simple returns (including the current bar), also
     causal and filled with zero before enough returns exist.
+
+    Additional causal price features are derived from the same trailing bars:
+    ``close_momentum_24`` (24-bar return), ``volume_zscore_24`` (trailing
+    volume z-score, zero when volume is missing), ``bar_range``
+    (``(high - low) / close``, zero when OHLC is absent), and cyclic
+    ``hour_sin`` / ``hour_cos``. Every feature at time ``t`` uses only bars at
+    or before ``t``.
     """
     if "close" not in prices.columns:
         raise DataContractError("prices frame has no 'close' column")
@@ -220,6 +229,9 @@ def align(
     bucket = frequency or infer_frequency(pd.DatetimeIndex(bars.index))
     bars.index = bars.index.floor(bucket)
     bars = bars[~bars.index.duplicated(keep="last")]
+    for column in ("high", "low", "volume"):
+        if column not in bars.columns:
+            bars[column] = np.nan
 
     bars["close_return"] = bars["close"].pct_change().replace([np.inf, -np.inf], np.nan)
     bars["close_return"] = bars["close_return"].fillna(0.0)
@@ -229,6 +241,27 @@ def align(
         .std(ddof=0)
         .fillna(0.0)
     )
+    bars["close_momentum_24"] = (
+        bars["close"].pct_change(MOMENTUM_WINDOW).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    )
+    volume = pd.to_numeric(bars["volume"], errors="coerce")
+    volume_mean = volume.rolling(window=VOLUME_WINDOW, min_periods=VOLUME_WINDOW).mean()
+    volume_std = (
+        volume.rolling(window=VOLUME_WINDOW, min_periods=VOLUME_WINDOW)
+        .std(ddof=0)
+        .replace(0.0, np.nan)
+    )
+    bars["volume_zscore_24"] = (
+        ((volume - volume_mean) / volume_std).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    )
+    high = pd.to_numeric(bars["high"], errors="coerce")
+    low = pd.to_numeric(bars["low"], errors="coerce")
+    bars["bar_range"] = (
+        ((high - low) / bars["close"]).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    )
+    hours = bars.index.hour.to_numpy(dtype=np.float64)
+    bars["hour_sin"] = np.sin(2.0 * np.pi * hours / 24.0)
+    bars["hour_cos"] = np.cos(2.0 * np.pi * hours / 24.0)
     bars["signals_missing"] = 1.0
 
     if signals is not None and not signals.empty:
@@ -268,6 +301,11 @@ def align(
         "volume",
         "close_return",
         "close_volatility",
+        "close_momentum_24",
+        "volume_zscore_24",
+        "bar_range",
+        "hour_sin",
+        "hour_cos",
         "sentiment_score",
         "article_count",
         "novelty_flag",

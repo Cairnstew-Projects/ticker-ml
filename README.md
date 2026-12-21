@@ -14,13 +14,16 @@ has not learned anything worth reporting.
 
 ```console
 $ ticker-ml demo
-runs: runs/demo-20261212T221500Z
+runs: runs/demo-20261221T000000Z
 model           MAE       RMSE    MAPE %   sMAPE %   skill   dir %
 ------------------------------------------------------------------
-dense       0.10036    0.12029   191.824    66.306  -0.269   53.91
-cnn         0.11497    0.14540   259.740    64.563  -0.454   52.17
-lstm        0.26533    0.32960   407.836   122.397  -2.356   51.30
+dense       0.02778    0.03461     1.947     1.946   0.020   58.20
+cnn         0.02769    0.03460     1.937     1.945   0.023   57.84
+lstm        0.02833    0.03507     1.984     1.986   0.000   50.63
 ```
+
+(The synthetic series is learnable with the delta target; real 1h BTC close is
+not — see [`docs/evaluation.md`](docs/evaluation.md).)
 
 ## What maps to Week 9
 
@@ -106,29 +109,41 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml fetch TICKER` | write a canonical prices CSV via tickerkit history |
 | `ticker-ml signals TICKER` | write canonical sentiment JSONL via ticker-news-signals |
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
+| `ticker-ml walk-forward` | retrain per contiguous fold with purge gap and report skill distribution |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
 | `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, optionally write CSV |
 | `ticker-ml profiles` | list the named scanner profiles and their strategy defaults |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
-`ticker-ml train --help` lists the target, model, window, horizon, feature, split, and
-optimiser knobs. `--target` selects which `--features` column to forecast (default
-`close`, so the target must be included in `--features`). The chronological split
-defaults to 70/15/15 and can be changed with `--train-fraction`, `--val-fraction`,
-and `--test-fraction` (they must sum to 1.0).
+`ticker-ml train --help` lists the target, model, window, horizon, feature, split,
+optimiser, and regularisation knobs. `--target` selects which `--features` column
+to forecast (default `close`, so the target must be included in `--features`).
+`--target-mode` defaults to `delta` (predict `close - last_observed` and add the
+anchor back), which removes price-level drift from the target; `level` keeps the
+legacy absolute-price framing. The chronological split defaults to 70/15/15 and
+can be changed with `--train-fraction`, `--val-fraction`, and `--test-fraction`
+(they must sum to 1.0). `--weight-decay`, `--dropout`, and `--grad-clip` add
+regularisation.
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn
 ticker-ml predict --run runs/cnn-42 --prices data/ETH_USD_1h_prices.csv --split test --out predictions.csv
+ticker-ml walk-forward --prices data/BTC_USD_1h_prices.csv --model lstm --folds 4 --seeds 42,43,44
 ```
+
+One chronological split cannot distinguish a forecast from a lucky regime, so
+`walk-forward` is the primary evaluation: contiguous test folds, a validation
+slice and a `window + horizon` purge gap per fold, per-fold scaling, and the
+skill distribution across folds and seeds. See [`docs/evaluation.md`](docs/evaluation.md)
+for the methodology and current measured results.
 
 The default feature set is `close,close_return,sentiment_score,article_count,
 novelty_flag,signals_missing`. Hours with no news carry `signals_missing=1` plus
 neutral values, so an absent signal is visible rather than a fake confident zero.
-Any aligned column can be passed to `--features`; notably `close_volatility`
-(trailing 24-bar population std of `close_return`) adds a causal volatility-regime
-input without changing the default set.
+Any aligned column can be passed to `--features`; causal price-derived columns
+include `close_volatility`, `close_momentum_24`, `volume_zscore_24`,
+`bar_range`, `hour_sin`, and `hour_cos` (see `data/README.md`).
 
 ## Scanner
 
@@ -206,18 +221,19 @@ every job is bounded well below the token lifetime.
 src/ticker_ml/
   config.py       environment + paths
   sources.py      subprocess seam: tickerkit and ticker-news-signals
-  data/           canonical files, alignment, scaling, sliding windows
+  data/           canonical files, alignment, scaling, sliding windows, target framing
   scanner/        universe discovery, features, scoring, ranking
   models/         dense / cnn / lstm, one concept per module
   metrics.py      MAE, RMSE, MAPE, sMAPE, naive skill, direction
-  train.py        training loop, early stopping, checkpoints
+  train.py        training loop, regularisation, early stopping, checkpoints
+  walkforward.py  contiguous folds, purge gaps, per-fold scaling, aggregates
   evaluate.py     reload a run and predict a split
   pipelines.py    demo / dataset composition used by CLI and notebook
   cli.py          argparse surface
 examples/         synthetic benchmark, crypto training, data inspection
-tests/            offline suite (82 tests)
+tests/            offline suite
 notebooks/        generated Week 9 lab notebook
-docs/             architecture, scanner formulas, and the Week 10 RL seam
+docs/             architecture, evaluation, scanner formulas, ML plan, RL seam
 prompts/          opencode-ci feature prompt
 ```
 

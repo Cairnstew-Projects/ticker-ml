@@ -132,6 +132,39 @@ def test_align_close_volatility_is_trailing_and_causal() -> None:
     )
 
 
+def test_align_price_features_are_causal() -> None:
+    index = list(
+        pd.date_range("2026-01-01", periods=40, freq="h", tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    closes = [100.0 + i * 0.5 + (i % 7) * 0.25 for i in range(40)]
+    prices = pd.DataFrame(
+        {
+            "open": closes,
+            "high": [c + 1.0 for c in closes],
+            "low": [c - 1.0 for c in closes],
+            "close": closes,
+            "volume": [10.0 + (i % 5) * 3.0 for i in range(40)],
+        },
+        index=pd.DatetimeIndex(index, name="timestamp"),
+    )
+    frame = align(prices, None)
+    truncated = align(prices.iloc[:25], None)
+    for column in ("close_momentum_24", "volume_zscore_24", "bar_range", "hour_sin", "hour_cos"):
+        assert truncated[column].tolist() == pytest.approx(frame[column].iloc[:25].tolist())
+    assert frame["close_momentum_24"].iloc[:24].tolist() == pytest.approx([0.0] * 24)
+    assert frame["close_momentum_24"].iloc[-1] == pytest.approx(
+        frame["close"].iloc[-1] / frame["close"].iloc[-25] - 1.0
+    )
+    assert frame["bar_range"].iloc[0] == pytest.approx(2.0 / closes[0])
+    assert frame["hour_sin"].iloc[0] == pytest.approx(0.0)
+    assert frame["hour_cos"].iloc[0] == pytest.approx(1.0)
+    # Missing volume/high/low stay neutral rather than NaN.
+    close_only = prices.loc[:, ["close"]]
+    neutral = align(close_only, None)
+    assert neutral["volume_zscore_24"].tolist() == pytest.approx([0.0] * 40)
+    assert neutral["bar_range"].tolist() == pytest.approx([0.0] * 40)
+
+
 def test_align_without_signals_neutral_and_flagged() -> None:
     prices = _prices(["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"], [1.0, 2.0])
     frame = align(prices, None)

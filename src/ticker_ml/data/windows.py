@@ -25,6 +25,8 @@ DEFAULT_FEATURES = (
     "signals_missing",
 )
 
+TARGET_MODES = ("level", "delta")
+
 
 @dataclass(frozen=True, slots=True)
 class WindowSpec:
@@ -35,12 +37,15 @@ class WindowSpec:
     train_fraction: float = 0.7
     val_fraction: float = 0.15
     test_fraction: float = 0.15
+    target_mode: str = "delta"
 
     def __post_init__(self) -> None:
         if self.window < 1:
             raise ValueError("window must be at least 1")
         if self.horizon < 1:
             raise ValueError("horizon must be at least 1")
+        if self.target_mode not in TARGET_MODES:
+            raise ValueError(f"target_mode must be one of {TARGET_MODES}; got {self.target_mode!r}")
         if not self.features:
             raise ValueError("at least one feature is required")
         if len(set(self.features)) != len(self.features):
@@ -60,10 +65,13 @@ class WindowSpec:
             "train_fraction": self.train_fraction,
             "val_fraction": self.val_fraction,
             "test_fraction": self.test_fraction,
+            "target_mode": self.target_mode,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> WindowSpec:
+        # Checkpoints saved before `target_mode` existed forecast the raw level;
+        # defaulting a missing key to "level" keeps those runs reproducible.
         return cls(
             window=int(data["window"]),
             horizon=int(data["horizon"]),
@@ -72,6 +80,7 @@ class WindowSpec:
             train_fraction=float(data["train_fraction"]),
             val_fraction=float(data["val_fraction"]),
             test_fraction=float(data["test_fraction"]),
+            target_mode=str(data.get("target_mode", "level")),
         )
 
 
@@ -112,7 +121,8 @@ class WindowedData:
         return self.feature_names.index(self.spec.target)
 
 
-def _split_frame(frame: pd.DataFrame, spec: WindowSpec, name: str) -> Split:
+def make_split(frame: pd.DataFrame, spec: WindowSpec, name: str = "split") -> Split:
+    """Build supervised windows from one contiguous frame slice."""
     if not frame.index.is_monotonic_increasing:
         frame = frame.sort_index()
     values = frame.loc[:, list(spec.features)].to_numpy(dtype=np.float64)
@@ -140,9 +150,8 @@ def _split_frame(frame: pd.DataFrame, spec: WindowSpec, name: str) -> Split:
     return Split(X=X, y=y, last_observed=last, timestamps=timestamps, name=name)
 
 
-def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> WindowedData:
-    """Turn a feature frame into train/validation/test supervised splits."""
-    spec = spec or WindowSpec()
+def validate_frame(frame: pd.DataFrame, spec: WindowSpec) -> pd.DataFrame:
+    """Validate a feature frame against ``spec`` and return it time-sorted."""
     missing = [name for name in (*spec.features, spec.target) if name not in frame.columns]
     if missing:
         raise DataContractError(f"frame is missing required column(s): {missing}")
@@ -155,10 +164,16 @@ def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> Window
         raise DataContractError("frame is empty")
     if not isinstance(frame.index, pd.DatetimeIndex):
         raise DataContractError("frame index must be a DatetimeIndex")
-
     ordered = frame.sort_index()
     if ordered.index.has_duplicates:
         raise DataContractError("frame index contains duplicate timestamps")
+    return ordered
+
+
+def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> WindowedData:
+    """Turn a feature frame into train/validation/test supervised splits."""
+    spec = spec or WindowSpec()
+    ordered = validate_frame(frame, spec)
 
     n = len(ordered)
     train_end = int(n * spec.train_fraction)
@@ -181,8 +196,8 @@ def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> Window
     return WindowedData(
         spec=spec,
         feature_names=tuple(spec.features),
-        train=_split_frame(slices["train"], spec, "train"),
-        val=_split_frame(slices["val"], spec, "val"),
-        test=_split_frame(slices["test"], spec, "test"),
+        train=make_split(slices["train"], spec, "train"),
+        val=make_split(slices["val"], spec, "val"),
+        test=make_split(slices["test"], spec, "test"),
         frame=ordered,
     )

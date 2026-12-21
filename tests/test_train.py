@@ -97,3 +97,24 @@ def test_bad_split_name(tmp_path: Path) -> None:
     data = _tiny()
     with pytest.raises(ValueError):
         predict(data, tmp_path, split="holdout")
+
+
+def test_regularisation_knobs_train_and_round_trip(tmp_path: Path) -> None:
+    data = _tiny()
+    config = TrainConfig(
+        model="dense",
+        epochs=2,
+        hidden=8,
+        batch_size=16,
+        seed=2,
+        weight_decay=1e-2,
+        dropout=0.1,
+        grad_clip=1.0,
+    )
+    assert TrainConfig.from_dict(config.to_dict()) == config
+    result = train(data, config, tmp_path / "run")
+    assert np.isfinite(result.test_metrics.mae)
+    assert TrainConfig.from_dict({"model": "dense"}).weight_decay == 0.0
+    for kwargs in ({"weight_decay": -1.0}, {"dropout": 1.0}, {"grad_clip": -0.1}):
+        with pytest.raises(ValueError):
+            TrainConfig(**kwargs)
