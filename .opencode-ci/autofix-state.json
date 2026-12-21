@@ -1,5 +1,22 @@
 {
   "v": 1,
-  "fingerprints": {},
-  "events": []
+  "fingerprints": {
+    "pr-14": {
+      "attempts": [
+        {
+          "issue": 14,
+          "at": "2026-12-21T00:33:19.555507229Z",
+          "outcome": "pending"
+        }
+      ]
+    }
+  },
+  "events": [
+    {
+      "type": "attempt",
+      "fingerprint": "pr-14",
+      "issue": 14,
+      "at": "2026-12-21T00:33:19.555507229Z"
+    }
+  ]
 }
