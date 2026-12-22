@@ -20,7 +20,13 @@ from .evaluate import load_checkpoint, predict_split
 from .metrics import Metrics
 from .metrics import evaluate as evaluate_predictions
 from .models import MODEL_NAMES
-from .pipelines import prepare_dataset, prepare_frame, run_demo, train_dataset
+from .pipelines import (
+    inspect_prices,
+    prepare_dataset,
+    prepare_frame,
+    run_demo,
+    train_dataset,
+)
 from .render import metrics_block
 from .scanner import (
     SCAN_PROFILES,
@@ -119,6 +125,24 @@ def cmd_signals(args: argparse.Namespace) -> int:
         out=args.out,
     )
     print(f"wrote {result.path} ({len(result.frame)} vectors)")
+    return 0
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    report = inspect_prices(args.prices, args.signals, frequency=args.frequency)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+        return 0
+    print(f"prices: {report.bars} bars, {report.start.isoformat()} -> {report.end.isoformat()}")
+    print(f"spacing: {report.spacing}")
+    print(f"aligned rows: {report.aligned_rows}")
+    print(f"news coverage: {report.news_coverage * 100.0:.1f}% of bars")
+    if report.news_coverage == 0.0:
+        print("  sentiment columns are neutral: no news vectors overlap the price bars")
+    missing = [
+        f"{column}={share * 100.0:.1f}%" for column, share in report.missing.items() if share > 0
+    ]
+    print(f"missing cells: {', '.join(missing) if missing else 'none'}")
     return 0
 
 
@@ -421,6 +445,16 @@ def build_parser() -> argparse.ArgumentParser:
     signals.add_argument("--granularity", choices=("hour", "day"), default="hour")
     signals.add_argument("--out", type=Path, default=None)
     signals.set_defaults(func=cmd_signals)
+
+    inspect = sub.add_parser(
+        "inspect",
+        help="summarise canonical files before training (spacing, rows, news coverage)",
+    )
+    inspect.add_argument("--prices", type=Path, required=True)
+    inspect.add_argument("--signals", type=Path, default=None)
+    inspect.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    inspect.add_argument("--json", action="store_true", help="print the summary as JSON")
+    inspect.set_defaults(func=cmd_inspect)
 
     train = sub.add_parser("train", help="train one model on canonical files")
     train.add_argument("--prices", type=Path, required=True)

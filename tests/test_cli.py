@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ticker_ml.cli import build_parser, main
-from ticker_ml.data.frames import save_prices
+from ticker_ml.data.frames import save_prices, write_signals
 from ticker_ml.evaluate import load_checkpoint
 from ticker_ml.synthetic import SyntheticSpec, make_series
 
@@ -41,6 +41,38 @@ def test_demo_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     out = capsys.readouterr().out
     assert "dense" in out
     assert "skill" in out
+
+
+def test_inspect_summarises_canonical_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    series = make_series(SyntheticSpec(length=100, seed=5)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    records = [
+        {
+            "ticker": "SYN",
+            "timestamp": stamp.isoformat().replace("+00:00", "Z"),
+            "sentiment_score": 0.2,
+            "article_count": 1,
+            "novelty_flag": False,
+        }
+        for stamp in series.index[::2]
+    ]
+    signals = write_signals(records, tmp_path / "signals.jsonl")
+
+    assert main(["inspect", "--prices", str(prices), "--signals", str(signals), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["bars"] == 100
+    assert payload["aligned_rows"] == 100
+    assert payload["spacing"] == "1h"
+    assert payload["news_coverage"] == pytest.approx(0.5)
+    assert payload["missing"]["close"] == 0.0
+    assert payload["missing"]["volume"] == 1.0
+
+    assert main(["inspect", "--prices", str(prices)]) == 0
+    text = capsys.readouterr().out
+    assert "news coverage: 0.0% of bars" in text
+    assert "sentiment columns are neutral" in text
 
 
 def test_show_reads_metrics(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
