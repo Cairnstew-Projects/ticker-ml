@@ -1,6 +1,14 @@
 {
   "v": 1,
   "fingerprints": {
+    "flow-feature": {
+      "attempts": [
+        {
+          "at": "2026-12-22T02:24:16.702903869Z",
+          "outcome": "pending"
+        }
+      ]
+    },
     "pr-14": {
       "attempts": [
         {
@@ -88,6 +96,11 @@
       "at": "2026-12-21T21:54:18.803969631Z",
       "sha": "3048c5eceeb0fd7de244ee705ae9a38263617ca3",
       "ci": "green"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "flow-feature",
+      "at": "2026-12-22T02:24:16.702903869Z"
     }
   ]
 }
