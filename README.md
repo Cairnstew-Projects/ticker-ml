@@ -108,6 +108,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml demo` | train all three models on the synthetic series (offline) |
 | `ticker-ml fetch TICKER` | write a canonical prices CSV via tickerkit history |
 | `ticker-ml signals TICKER` | write canonical sentiment JSONL via ticker-news-signals |
+| `ticker-ml inspect --prices FILE` | report spacing, aligned rows, news coverage, and missing price cells |
 | `ticker-ml train` | train one model on `--prices` + optional `--signals` |
 | `ticker-ml walk-forward` | retrain per contiguous fold with purge gap and report skill distribution |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
