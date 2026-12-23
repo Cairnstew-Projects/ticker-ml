@@ -61,7 +61,7 @@ def load_prices(path: str | Path) -> pd.DataFrame:
         raise DataContractError(f"prices file not found: {path}")
     try:
         raw = pd.read_csv(path)
-    except Exception as exc:  # pragma: no cover - pandas message varies
+    except (OSError, ValueError) as exc:
         raise DataContractError(f"{path}: not a readable CSV ({exc})") from exc
 
     if TIMESTAMP_COLUMN not in raw.columns or "close" not in raw.columns:

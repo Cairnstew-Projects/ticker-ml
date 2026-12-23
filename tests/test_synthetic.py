@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from ticker_ml.synthetic import SyntheticSpec, make_series
 
@@ -25,8 +26,5 @@ def test_different_seeds_differ() -> None:
 
 def test_spec_validation() -> None:
     for kwargs in ({"length": 5}, {"period": 0}, {"noise": -1}):
-        try:
+        with pytest.raises(ValueError):
             SyntheticSpec(**kwargs)
-        except ValueError:
-            continue
-        raise AssertionError(f"expected ValueError for {kwargs}")

@@ -11,8 +11,17 @@ import pytest
 
 import ticker_ml.scanner.suite as scanner_suite
 from ticker_ml.cli import main
+from ticker_ml.config import Config
 from ticker_ml.data.frames import save_prices
-from ticker_ml.scanner import SCAN_PROFILES, WEIGHT_PRESETS, ScanProfile, run_profile_suite
+from ticker_ml.scanner import (
+    SCAN_PROFILES,
+    WEIGHT_PRESETS,
+    ScanProfile,
+    ScanResult,
+    ScanSpec,
+    TickerInput,
+    run_profile_suite,
+)
 
 
 def _frame(bars: int, *, phase: float = 0.0, period: float = 17.0) -> pd.DataFrame:
@@ -98,10 +107,25 @@ def test_suite_records_a_failed_profile_and_keeps_the_rest(
     data, as_of = _universe(tmp_path, bars=240)
     original = scanner_suite.run_scan
 
-    def flaky(inputs, *, spec, **kwargs):  # type: ignore[no-untyped-def]
-        if spec.profile == "liquid":
+    def flaky(
+        inputs: tuple[TickerInput, ...] | None = None,
+        *,
+        spec: ScanSpec | None = None,
+        data_dir: str | Path | None = None,
+        out_dir: str | Path | None = None,
+        as_of: pd.Timestamp | str | None = None,
+        config: Config | None = None,
+    ) -> ScanResult:
+        if spec is not None and spec.profile == "liquid":
             raise ValueError("boom")
-        return original(inputs, spec=spec, **kwargs)
+        return original(
+            inputs,
+            spec=spec,
+            data_dir=data_dir,
+            out_dir=out_dir,
+            as_of=as_of,
+            config=config,
+        )
 
     monkeypatch.setattr(scanner_suite, "run_scan", flaky)
     out = tmp_path / "suite"
