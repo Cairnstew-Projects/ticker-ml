@@ -57,9 +57,9 @@ deliberately separate files; each accepts an optional dropout rate.
 
 ## 6. Training (`train.py`)
 
-AdamW + Huber loss (the lecture's choice), optional weight decay, dropout, and
-gradient clipping, early stopping on validation loss, best-state restore, then
-one evaluation per split. A run directory holds `model.pt` (state dict + spec +
+AdamW + configurable loss (Huber by default, the lecture's choice), optional
+weight decay, dropout, and gradient clipping, early stopping on validation loss,
+best-state restore, then one evaluation per split. A run directory holds `model.pt` (state dict + spec +
 normaliser), `metrics.json`, `history.json`, and `run.json` (versions, sample
 counts, parameter count).
 

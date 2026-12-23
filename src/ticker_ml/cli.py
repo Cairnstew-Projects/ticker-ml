@@ -41,7 +41,7 @@ from .scanner import (
     weights_for,
 )
 from .sources import available_sources, fetch_prices, fetch_signals
-from .train import TrainConfig
+from .train import LOSS_NAMES, TrainConfig
 from .walkforward import WalkForwardSpec, walk_forward, walkforward_table
 
 MODEL_CHOICES = ", ".join(MODEL_NAMES)
@@ -177,6 +177,7 @@ def cmd_train(args: argparse.Namespace) -> int:
         weight_decay=args.weight_decay,
         dropout=args.dropout,
         grad_clip=args.grad_clip,
+        loss=args.loss,
     )
     print(
         f"dataset: {len(data.train)}/{len(data.val)}/{len(data.test)} train/val/test samples "
@@ -209,6 +210,7 @@ def cmd_walk_forward(args: argparse.Namespace) -> int:
         weight_decay=args.weight_decay,
         dropout=args.dropout,
         grad_clip=args.grad_clip,
+        loss=args.loss,
     )
     wf_spec = WalkForwardSpec(
         folds=args.folds,
@@ -505,6 +507,12 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--weight-decay", type=float, default=0.0)
     train.add_argument("--dropout", type=float, default=0.0)
     train.add_argument("--grad-clip", type=float, default=0.0)
+    train.add_argument(
+        "--loss",
+        choices=LOSS_NAMES,
+        default="huber",
+        help="training loss: huber (default), mse, or mae",
+    )
     train.add_argument("--out", type=Path, default=None)
     train.add_argument("--name", default=None, help="run directory name under runs/")
     train.set_defaults(func=cmd_train)
@@ -563,6 +571,12 @@ def build_parser() -> argparse.ArgumentParser:
     walk.add_argument("--weight-decay", type=float, default=0.0)
     walk.add_argument("--dropout", type=float, default=0.0)
     walk.add_argument("--grad-clip", type=float, default=0.0)
+    walk.add_argument(
+        "--loss",
+        choices=LOSS_NAMES,
+        default="huber",
+        help="training loss: huber (default), mse, or mae",
+    )
     walk.add_argument("--out", type=Path, default=None)
     walk.add_argument("--json", action="store_true", help="print the full payload as JSON")
     walk.set_defaults(func=cmd_walk_forward)
