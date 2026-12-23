@@ -214,14 +214,15 @@ by `.github/workflows/opencode-ci.yml` (events and manual dispatch) and
 | harden + verify | daily on the anchored every-other-day cadence — harden + verify PR |
 | docs | daily on Wednesdays UTC — documentation drift PR |
 | data quality (`data-quality` template) | daily — deterministic preflight of the scanner database, scanner functionality, and the action itself, plus read-only proposals for input/output data quality and richness; proposals are recorded on a `data-quality` tracking issue and upstream requests filed for `tickerkit` and `ticker-news-signals` |
-| failure sweep + `ci-review` | manual dispatch or repository-owned opt-in schedule — file/update CI failure issues, budget-gated review |
+| failure sweep + `ci-review` | watched non-PR workflow failures, daily safety schedule, or manual dispatch — file/update deduplicated CI failure issues, run budget-gated `ci-review`, optionally publish upstream findings, and dispatch bounded `issue-fix` repairs when `OPENCODE_FAILURE_REPAIR=true` |
 | issue fix/triage | issues / `opencode-fix` label / manual |
 | PR review | PR opened/synchronised, or dispatched by bot workflows |
 | upstream fallback poll | manual — poll filed upstream issues; repo-connect receivers handle closed/reopened events |
 | gate | push to `main`, manual — budget check only |
 
-Schedules (UTC): `opencode-scheduled.yml` daily `37 20 * * *`, harden anchor
-`2026-12-12`, docs day Wednesday. The same daily workflow also runs the
+Schedules (UTC): `opencode-scheduled.yml` daily `37 20 * * *`, failure
+review daily `43 5 * * *`, harden anchor `2026-12-12`, docs day Wednesday.
+The same daily workflow also runs the
 read-only `data-quality` proposals job (`prompts/data-quality.md`); it
 records local proposals on a `data-quality` issue and files upstream requests
 for `tickerkit` / `ticker-news-signals` through the configured `propose` flow.
@@ -232,9 +233,21 @@ daily scanner-suite artifact), and the data-quality action's own prompt,
 config, and workflow wiring; the model reports on that check and audits the
 action itself. The workflow also runs the static `scanner-suite` job, which
 needs no OpenCode budget.
+
+`.github/workflows/opencode-failure-review.yml` reacts to failed, timed-out,
+or startup-failed non-PR runs of the watched CI, notebook, opencode,
+release-digest, and upstream workflows, sweeps the last 24h on the daily
+schedule, and accepts manual dispatch (a dry run by default). It files/updates
+deduplicated `ci-failure` issues, runs `ci-review`, optionally publishes
+upstream findings through the configured upstream flow, and dispatches bounded
+`issue-fix` repairs only when `OPENCODE_FAILURE_REPAIR=true` or explicitly
+requested on dispatch. `.opencode-ci.json` excludes this workflow from its own
+sweep so it cannot trigger itself.
+
 The slots are spread against the other opencode-ci repositories. `triage`,
-`review`, and `fix-ci` are manual dispatch tasks; `failures`/`ci-review` are
-manual or opt-in schedules, and upstream events use repo-connect receivers.
+`review`, and `fix-ci` are manual dispatch tasks; `failures`/`ci-review` run
+automatically from `opencode-failure-review.yml` as well as on manual dispatch,
+and upstream events use repo-connect receivers.
 
 Budget policy is `.opencode-ci.json` (3pp daily soft, 5pp hard, 3pp run
 warning). Auth is GitHub OIDC: the caller passes the production credential and
