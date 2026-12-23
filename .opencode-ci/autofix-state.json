@@ -129,6 +129,15 @@
           "ci": "green"
         }
       ]
+    },
+    "pr-23": {
+      "attempts": [
+        {
+          "issue": 23,
+          "at": "2026-12-23T00:49:10.487121345Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -256,6 +265,12 @@
       "type": "attempt",
       "fingerprint": "flow-slop",
       "at": "2026-12-23T00:45:38.742258964Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-23",
+      "issue": 23,
+      "at": "2026-12-23T00:49:10.487121345Z"
     }
   ]
 }
