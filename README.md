@@ -126,7 +126,8 @@ anchor back), which removes price-level drift from the target; `level` keeps the
 legacy absolute-price framing. The chronological split defaults to 70/15/15 and
 can be changed with `--train-fraction`, `--val-fraction`, and `--test-fraction`
 (they must sum to 1.0). `--weight-decay`, `--dropout`, and `--grad-clip` add
-regularisation.
+regularisation. `--loss` selects `huber` (default), `mse`, or `mae`; `mae`
+optimises the same error used by the skill score.
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn

@@ -99,6 +99,23 @@ def test_bad_split_name(tmp_path: Path) -> None:
         predict(data, tmp_path, split="holdout")
 
 
+def test_loss_choice_round_trips_and_trains(tmp_path: Path) -> None:
+    config = TrainConfig(
+        model="dense",
+        epochs=1,
+        hidden=8,
+        batch_size=16,
+        seed=2,
+        loss="mae",
+    )
+    assert TrainConfig.from_dict(config.to_dict()) == config
+    assert TrainConfig.from_dict({"model": "dense"}).loss == "huber"
+    result = train(_tiny(), config, tmp_path / "run")
+    assert np.isfinite(result.test_metrics.mae)
+    with pytest.raises(ValueError, match="loss must be one of"):
+        TrainConfig(loss="smape")
+
+
 def test_regularisation_knobs_train_and_round_trip(tmp_path: Path) -> None:
     data = _tiny()
     config = TrainConfig(

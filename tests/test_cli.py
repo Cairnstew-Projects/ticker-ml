@@ -310,6 +310,14 @@ def test_train_requires_prices() -> None:
         build_parser().parse_args(["train"])
 
 
+def test_train_and_walk_forward_parse_loss_choice() -> None:
+    parser = build_parser()
+    assert parser.parse_args(["train", "--prices", "prices.csv"]).loss == "huber"
+    assert parser.parse_args(["train", "--prices", "prices.csv", "--loss", "mae"]).loss == "mae"
+    walk = parser.parse_args(["walk-forward", "--prices", "prices.csv", "--loss", "mse"])
+    assert walk.loss == "mse"
+
+
 def test_fetch_reports_missing_source(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -22,6 +22,18 @@ from .errors import TrainError
 from .metrics import Metrics, evaluate
 from .models import MODEL_NAMES, build_model, parameter_count
 
+LOSS_NAMES = ("huber", "mse", "mae")
+
+
+def _criterion(name: str) -> nn.Module:
+    if name == "huber":
+        return nn.HuberLoss()
+    if name == "mse":
+        return nn.MSELoss()
+    if name == "mae":
+        return nn.L1Loss()
+    raise ValueError(f"loss must be one of {LOSS_NAMES}; got {name!r}")
+
 
 def _seed_everything(seed: int) -> None:
     random.seed(seed)
@@ -49,10 +61,13 @@ class TrainConfig:
     weight_decay: float = 0.0
     dropout: float = 0.0
     grad_clip: float = 0.0
+    loss: str = "huber"
 
     def __post_init__(self) -> None:
         if self.model not in MODEL_NAMES:
             raise ValueError(f"model must be one of {MODEL_NAMES}; got {self.model!r}")
+        if self.loss not in LOSS_NAMES:
+            raise ValueError(f"loss must be one of {LOSS_NAMES}; got {self.loss!r}")
         if self.epochs < 1:
             raise ValueError("epochs must be at least 1")
         if self.batch_size < 1:
@@ -89,6 +104,7 @@ class TrainConfig:
             weight_decay=float(data.get("weight_decay", 0.0)),
             dropout=float(data.get("dropout", 0.0)),
             grad_clip=float(data.get("grad_clip", 0.0)),
+            loss=str(data.get("loss", "huber")),
         )
 
 
@@ -241,7 +257,7 @@ def train(
         lr=config.learning_rate,
         weight_decay=config.weight_decay,
     )
-    criterion = nn.HuberLoss()
+    criterion = _criterion(config.loss)
 
     history: dict[str, list[float]] = {"train_loss": [], "val_loss": []}
     best_val = float("inf")
