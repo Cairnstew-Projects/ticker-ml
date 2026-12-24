@@ -82,3 +82,10 @@ def test_aligned_volatility_feature_is_trainable(price_frame) -> None:
 def test_default_features_include_the_sentiment_contract() -> None:
     assert "sentiment_score" in DEFAULT_FEATURES
     assert "signals_missing" in DEFAULT_FEATURES
+
+
+def test_non_finite_feature_is_rejected_with_actionable_error(price_frame) -> None:
+    frame = price_frame.copy()
+    frame["volume"] = np.nan
+    with pytest.raises(DataContractError, match=r"volume.*non-finite"):
+        build_windows(frame, WindowSpec(window=10, features=("close", "volume")))

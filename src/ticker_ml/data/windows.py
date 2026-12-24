@@ -167,6 +167,18 @@ def validate_frame(frame: pd.DataFrame, spec: WindowSpec) -> pd.DataFrame:
     ordered = frame.sort_index()
     if ordered.index.has_duplicates:
         raise DataContractError("frame index contains duplicate timestamps")
+    non_finite: dict[str, int] = {}
+    for column in spec.features:
+        values = np.asarray(pd.to_numeric(ordered[column], errors="coerce"), dtype=np.float64)
+        count = int((~np.isfinite(values)).sum())
+        if count:
+            non_finite[column] = count
+    if non_finite:
+        raise DataContractError(
+            f"feature column(s) {non_finite} contain non-finite values; use causal derived "
+            "columns (e.g. volume_zscore_24, bar_range) or remove incomplete raw columns "
+            "from --features"
+        )
     return ordered
 
 
