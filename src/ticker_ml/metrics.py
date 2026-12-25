@@ -73,6 +73,8 @@ class Metrics:
     naive_mape: float
     skill_score: float
     direction_accuracy: float
+    naive_rmse: float = float("nan")
+    skill_rmse: float = float("nan")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -89,6 +91,8 @@ class Metrics:
             naive_mape=float(data["naive_mape"]),
             skill_score=float(data["skill_score"]),
             direction_accuracy=float(data["direction_accuracy"]),
+            naive_rmse=float(data.get("naive_rmse", float("nan"))),
+            skill_rmse=float(data.get("skill_rmse", float("nan"))),
         )
 
 
@@ -96,8 +100,8 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
     """Score predictions against the truth and the persistence baseline.
 
     ``last_observed`` is the value at the end of each input window: the naive
-    forecast. ``skill_score`` is ``1 - model_mae / naive_mae``; positive means
-    the model beat persistence on MAE.
+    forecast. ``skill_score`` is ``1 - model_mae / naive_mae``; ``skill_rmse``
+    is the same ratio on RMSE. Positive means the model beat persistence.
     """
     true, pred = _arrays(y_true, y_pred)
     naive = np.asarray(last_observed, dtype=np.float64).reshape(-1)
@@ -105,7 +109,9 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
         raise ValueError(f"shape mismatch: last_observed {naive.shape} vs y_true {true.shape}")
 
     naive_mae = mae(true, naive)
+    naive_rmse = rmse(true, naive)
     skill = float("nan") if naive_mae <= EPSILON else 1.0 - mae(true, pred) / naive_mae
+    skill_rmse = float("nan") if naive_rmse <= EPSILON else 1.0 - rmse(true, pred) / naive_rmse
 
     moved = np.abs(true - naive) > EPSILON
     if moved.any():
@@ -125,4 +131,6 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
         naive_mape=mape(true, naive),
         skill_score=skill,
         direction_accuracy=direction,
+        naive_rmse=naive_rmse,
+        skill_rmse=skill_rmse,
     )

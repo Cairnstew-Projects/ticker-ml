@@ -152,6 +152,7 @@ def test_predict_reloads_run_and_writes_csv(
     assert "split: test" in printed
     assert "naive MAE=" in printed
     assert "skill=" in printed
+    assert "skill RMSE=" in printed
     rows = out.read_text().strip().splitlines()
     assert rows[0] == "timestamp,actual,predicted,naive,residual"
     assert len(rows) == 1 + (int(220 * 0.15) - 8)

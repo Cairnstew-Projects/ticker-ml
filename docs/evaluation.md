@@ -1,9 +1,11 @@
 # Evaluation
 
 Every forecast is scored against the persistence baseline ("next bar equals the
-last observed close"). `skill = 1 - model_MAE / naive_MAE`; `skill > 0` is the
-only evidence that a model added anything. A negative skill means the model
-would have done better by predicting no move.
+last observed close"). `skill = 1 - model_MAE / naive_MAE`; `skill_rmse` is the
+same ratio on RMSE so a model that wins MAE via many small errors but suffers
+large misses does not look uniformly skilful. `skill > 0` is the only evidence
+that a model added anything. A negative skill means the model would have done
+better by predicting no move.
 
 ## Walk-forward methodology
 
