@@ -21,6 +21,8 @@ def metrics_block(metrics: Metrics) -> str:
             f"  MAPE={fmt_number(metrics.mape, 3)}%  sMAPE={fmt_number(metrics.smape, 3)}%",
             f"  naive MAE={fmt_number(metrics.naive_mae)}  "
             f"skill={fmt_number(metrics.skill_score, 3)}",
+            f"  naive RMSE={fmt_number(metrics.naive_rmse)}  "
+            f"skill RMSE={fmt_number(metrics.skill_rmse, 3)}",
             f"  direction={fmt_number(metrics.direction_accuracy * 100.0, 2)}%",
         ]
     )
