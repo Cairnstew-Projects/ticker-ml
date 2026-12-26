@@ -32,6 +32,7 @@ from .scanner import (
     SCAN_PROFILES,
     WEIGHT_PRESETS,
     ScanSpec,
+    TickerInput,
     compare_scans,
     profiles_table,
     run_profile_suite,
@@ -146,6 +147,25 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _train_config_from_args(args: argparse.Namespace, *, seed: int) -> TrainConfig:
+    return TrainConfig(
+        model=args.model,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        patience=args.patience,
+        seed=seed,
+        hidden=args.hidden,
+        filters=args.filters,
+        kernel=args.kernel,
+        device=args.device,
+        weight_decay=args.weight_decay,
+        dropout=args.dropout,
+        grad_clip=args.grad_clip,
+        loss=args.loss,
+    )
+
+
 def cmd_train(args: argparse.Namespace) -> int:
     spec = WindowSpec(
         window=args.window,
@@ -163,22 +183,7 @@ def cmd_train(args: argparse.Namespace) -> int:
         spec=spec,
         frequency=args.frequency,
     )
-    config = TrainConfig(
-        model=args.model,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
-        patience=args.patience,
-        seed=args.seed,
-        hidden=args.hidden,
-        filters=args.filters,
-        kernel=args.kernel,
-        device=args.device,
-        weight_decay=args.weight_decay,
-        dropout=args.dropout,
-        grad_clip=args.grad_clip,
-        loss=args.loss,
-    )
+    config = _train_config_from_args(args, seed=args.seed)
     print(
         f"dataset: {len(data.train)}/{len(data.val)}/{len(data.test)} train/val/test samples "
         f"({len(data.frame)} bars, {len(data.feature_names)} features)"
@@ -197,21 +202,7 @@ def cmd_walk_forward(args: argparse.Namespace) -> int:
         target_mode=args.target_mode,
     )
     frame = prepare_frame(args.prices, args.signals, frequency=args.frequency)
-    config = TrainConfig(
-        model=args.model,
-        epochs=args.epochs,
-        batch_size=args.batch_size,
-        learning_rate=args.learning_rate,
-        patience=args.patience,
-        hidden=args.hidden,
-        filters=args.filters,
-        kernel=args.kernel,
-        device=args.device,
-        weight_decay=args.weight_decay,
-        dropout=args.dropout,
-        grad_clip=args.grad_clip,
-        loss=args.loss,
-    )
+    config = _train_config_from_args(args, seed=42)
     wf_spec = WalkForwardSpec(
         folds=args.folds,
         val_bars=args.val_bars,
@@ -275,16 +266,23 @@ def _scan_spec_from_args(args: argparse.Namespace) -> ScanSpec:
     )
 
 
-def cmd_scan(args: argparse.Namespace) -> int:
+def _scan_context_from_args(
+    args: argparse.Namespace,
+) -> tuple[Config, tuple[TickerInput, ...] | None]:
     config = Config.from_env()
     if args.data_dir is not None:
         config = replace(config, data_dir=Path(args.data_dir))
-    spec = _scan_spec_from_args(args)
     inputs = (
         ticker_inputs(list(args.tickers), timeframe=args.timeframe, config=config)
         if args.tickers
         else None
     )
+    return config, inputs
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    config, inputs = _scan_context_from_args(args)
+    spec = _scan_spec_from_args(args)
     result = run_scan(
         inputs,
         spec=spec,
@@ -306,14 +304,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 
 def cmd_scan_suite(args: argparse.Namespace) -> int:
-    config = Config.from_env()
-    if args.data_dir is not None:
-        config = replace(config, data_dir=Path(args.data_dir))
-    inputs = (
-        ticker_inputs(list(args.tickers), timeframe=args.timeframe, config=config)
-        if args.tickers
-        else None
-    )
+    config, inputs = _scan_context_from_args(args)
     selected = (
         tuple(part.strip() for part in args.profiles.split(",") if part.strip())
         if args.profiles
@@ -382,12 +373,24 @@ def cmd_show(args: argparse.Namespace) -> int:
     metrics_path = run / "metrics.json"
     if not metrics_path.is_file():
         raise TickerMLError(f"{metrics_path} not found")
-    payload = json.loads(metrics_path.read_text())
+    try:
+        payload = json.loads(metrics_path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise TickerMLError(f"{metrics_path}: cannot read metrics ({exc})") from exc
+    if not isinstance(payload, dict):
+        raise TickerMLError(f"{metrics_path}: expected a JSON object")
     print(f"run: {run}")
     for split in ("train", "val", "test"):
         if split in payload:
+            entry = payload[split]
+            if not isinstance(entry, dict):
+                raise TickerMLError(f"{metrics_path}: {split} metrics must be an object")
+            try:
+                metrics = Metrics.from_dict(entry)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise TickerMLError(f"{metrics_path}: invalid {split} metrics ({exc})") from exc
             print(f"\n{split}:")
-            print(metrics_block(Metrics.from_dict(payload[split])))
+            print(metrics_block(metrics))
     return 0
 
 

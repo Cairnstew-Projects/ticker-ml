@@ -16,6 +16,17 @@ from .synthetic import SyntheticSpec, make_series
 from .train import RunResult, TrainConfig, train
 
 
+def _load_aligned(
+    prices_path: str | Path,
+    signals_path: str | Path | None = None,
+    *,
+    frequency: str | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    prices = load_prices(prices_path)
+    signals = load_signals(signals_path) if signals_path is not None else None
+    return prices, align(prices, signals, frequency=frequency)
+
+
 def prepare_frame(
     prices_path: str | Path,
     signals_path: str | Path | None = None,
@@ -23,9 +34,8 @@ def prepare_frame(
     frequency: str | None = None,
 ) -> pd.DataFrame:
     """Load canonical files and align them without building supervised splits."""
-    prices = load_prices(prices_path)
-    signals = load_signals(signals_path) if signals_path is not None else None
-    return align(prices, signals, frequency=frequency)
+    _, frame = _load_aligned(prices_path, signals_path, frequency=frequency)
+    return frame
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,9 +67,7 @@ def inspect_prices(
     frequency: str | None = None,
 ) -> DataInspection:
     """Summarise canonical files without building splits or training."""
-    prices = load_prices(prices_path)
-    signals = load_signals(signals_path) if signals_path is not None else None
-    frame = align(prices, signals, frequency=frequency)
+    prices, frame = _load_aligned(prices_path, signals_path, frequency=frequency)
     signals_missing = frame["signals_missing"].to_numpy(dtype="float64")
     news_coverage = float(1.0 - signals_missing.mean())
     missing = {

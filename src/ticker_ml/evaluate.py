@@ -35,21 +35,26 @@ def load_checkpoint(run_dir: str | Path) -> Checkpoint:
     path = run_dir / "model.pt"
     if not path.is_file():
         raise TickerMLError(f"no model.pt in {run_dir}; run `ticker-ml train` first")
-    payload = torch.load(path, map_location="cpu", weights_only=True)
-    config = dict(payload["config"])
-    spec = WindowSpec.from_dict(dict(payload["spec"]))
-    feature_names = tuple(str(name) for name in payload["feature_names"])
-    normalizer = Normalizer.from_dict(dict(payload["normalizer"]))
-    model = build_model(
-        str(config["model"]),
-        window=spec.window,
-        features=len(feature_names),
-        hidden=int(config.get("hidden", 64)),
-        filters=int(config.get("filters", 32)),
-        kernel=int(config.get("kernel", 7)),
-        dropout=float(config.get("dropout", 0.0)),
-    )
-    model.load_state_dict(payload["state_dict"])
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        if not isinstance(payload, dict):
+            raise ValueError("checkpoint payload is not a mapping")
+        config = dict(payload["config"])
+        spec = WindowSpec.from_dict(dict(payload["spec"]))
+        feature_names = tuple(str(name) for name in payload["feature_names"])
+        normalizer = Normalizer.from_dict(dict(payload["normalizer"]))
+        model = build_model(
+            str(config["model"]),
+            window=spec.window,
+            features=len(feature_names),
+            hidden=int(config.get("hidden", 64)),
+            filters=int(config.get("filters", 32)),
+            kernel=int(config.get("kernel", 7)),
+            dropout=float(config.get("dropout", 0.0)),
+        )
+        model.load_state_dict(payload["state_dict"])
+    except Exception as exc:
+        raise TickerMLError(f"{path}: invalid checkpoint ({exc})") from exc
     model.eval()
     return Checkpoint(
         model=model,
@@ -68,6 +73,13 @@ def predict_split(
     batch_size: int = 256,
 ) -> pd.DataFrame:
     """Return a frame of ``timestamp, actual, predicted, naive, residual``."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    if split.X.shape[-1] != len(checkpoint.feature_names):
+        raise TickerMLError(
+            f"checkpoint expects {len(checkpoint.feature_names)} feature(s); "
+            f"split has {split.X.shape[-1]}"
+        )
     X = torch.as_tensor(checkpoint.normalizer.transform_X(split.X), dtype=torch.float32)
     outputs: list[np.ndarray] = []
     for start in range(0, X.shape[0], batch_size):

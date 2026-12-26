@@ -148,3 +148,24 @@ def test_signal_frame_requires_fields() -> None:
 
     with pytest.raises(DataContractError):
         _signal_frame([{"timestamp": "2026-01-01T00:00:00Z"}])
+
+
+def test_fetch_signals_rejects_bad_record_before_writing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        "ticker_ml.sources._run", lambda command, timeout: '{"timestamp": "2026-01-01T00:00:00Z"}\n'
+    )
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    with pytest.raises(DataContractError, match="missing field"):
+        fetch_signals("BTC", start="2026-01-01", end="2026-01-02", config=Config(data_dir=tmp_path))
+    assert not (tmp_path / "BTC_signals.jsonl").exists()
+
+
+def test_malformed_history_payload_is_a_contract_error() -> None:
+    from ticker_ml.sources import _ohlcv_candles
+
+    with pytest.raises(DataContractError, match="consensus"):
+        _ohlcv_candles({"consensus": "not-an-object"}, source="tickerkit")
+    with pytest.raises(DataContractError, match="series"):
+        _ohlcv_candles({"series": [{"candles": "nope"}]}, source="tickerkit")
