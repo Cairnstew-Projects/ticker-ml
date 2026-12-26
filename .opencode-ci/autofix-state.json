@@ -202,6 +202,15 @@
           "ci": "green"
         }
       ]
+    },
+    "pr-28": {
+      "attempts": [
+        {
+          "issue": 28,
+          "at": "2026-12-26T00:38:39.445414906Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -416,6 +425,12 @@
       "type": "attempt",
       "fingerprint": "flow-harden",
       "at": "2026-12-26T00:34:14.320425306Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-28",
+      "issue": 28,
+      "at": "2026-12-26T00:38:39.445414906Z"
     }
   ]
 }
