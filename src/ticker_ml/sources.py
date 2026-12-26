@@ -17,8 +17,13 @@ from typing import Any
 
 import pandas as pd
 
-from .config import Config
-from .data.frames import save_prices, write_signals
+from .config import Config, normalize_timeframe
+from .data.frames import (
+    parse_signal_lines,
+    save_prices,
+    signals_from_records,
+    write_signals,
+)
 from .errors import DataContractError, SourceUnavailableError, TickerMLError
 
 TICKERKIT_HINT = (
@@ -79,17 +84,42 @@ def _run(command: list[str], timeout: float) -> str:
     return completed.stdout
 
 
+def _candle_list(value: Any, *, source: str, field: str) -> list[dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise DataContractError(f"{source}: history JSON {field} must be a list of objects")
+    return value
+
+
 def _ohlcv_candles(payload: dict[str, Any], *, source: str) -> list[dict[str, Any]]:
-    consensus = payload.get("consensus") or {}
-    candles = consensus.get("candles") or []
-    if candles:
-        return list(candles)
-    for series in payload.get("series") or []:
-        if series.get("kind") == "ohlcv" and series.get("candles"):
-            return list(series["candles"])
-    for series in payload.get("series") or []:
-        if series.get("candles"):
-            return list(series["candles"])
+    consensus = payload.get("consensus")
+    if consensus is not None:
+        if not isinstance(consensus, dict):
+            raise DataContractError(f"{source}: history JSON 'consensus' must be an object")
+        candles = _candle_list(consensus.get("candles"), source=source, field="consensus.candles")
+        if candles:
+            return list(candles)
+    series_items = payload.get("series")
+    if series_items is None:
+        series_items = []
+    if not isinstance(series_items, list):
+        raise DataContractError(f"{source}: history JSON 'series' must be a list")
+    fallback: list[dict[str, Any]] | None = None
+    for position, series in enumerate(series_items):
+        if not isinstance(series, dict):
+            raise DataContractError(f"{source}: history JSON series[{position}] must be an object")
+        candles = _candle_list(
+            series.get("candles"), source=source, field=f"series[{position}].candles"
+        )
+        if not candles:
+            continue
+        if series.get("kind") == "ohlcv":
+            return list(candles)
+        if fallback is None:
+            fallback = list(candles)
+    if fallback is not None:
+        return fallback
     raise DataContractError(f"{source}: history JSON contains no candles")
 
 
@@ -125,6 +155,7 @@ def fetch_prices(
 ) -> FetchResult:
     """Run ``tickerkit <ticker> --history --json`` and write a canonical CSV."""
     config = config or Config.from_env()
+    timeframe = normalize_timeframe(timeframe)
     binary = resolve_tickerkit(config)
     command = [binary, ticker, "--history", "--timeframe", timeframe, "--json"]
     if start:
@@ -147,18 +178,7 @@ def fetch_prices(
 
 
 def _signal_frame(records: list[dict[str, Any]]) -> pd.DataFrame:
-    frame = pd.DataFrame.from_records(records)
-    missing = [
-        field
-        for field in ("timestamp", "sentiment_score", "article_count", "novelty_flag")
-        if field not in frame.columns
-    ]
-    if missing:
-        raise DataContractError(f"signal vectors are missing fields: {missing}")
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
-    frame = frame.loc[frame["timestamp"].notna()]
-    frame = frame.set_index("timestamp").sort_index()
-    return frame.loc[:, ["sentiment_score", "article_count", "novelty_flag"]]
+    return signals_from_records(records, source="ticker-news-signals")
 
 
 def fetch_signals(
@@ -192,26 +212,17 @@ def fetch_signals(
         granularity,
     ]
     stdout = _run(command, config.timeout_seconds)
-    records: list[dict[str, Any]] = []
-    for lineno, line in enumerate(stdout.splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise DataContractError(
-                f"ticker-news-signals line {lineno}: invalid JSON ({exc})"
-            ) from exc
-        records.append(record)
+    records = parse_signal_lines(stdout.splitlines(), source="ticker-news-signals")
     if not records:
         raise TickerMLError(
             "ticker-news-signals returned no vectors for this window; "
             "the Wayback archive may be sparse — widen the window or use a live pull"
         )
+    frame = _signal_frame(records)
 
     path = Path(out) if out is not None else config.signals_path(ticker)
     write_signals(records, path)
-    return FetchResult(frame=_signal_frame(records), path=path, command=tuple(command))
+    return FetchResult(frame=frame, path=path, command=tuple(command))
 
 
 def available_sources(config: Config | None = None) -> dict[str, str | None]:

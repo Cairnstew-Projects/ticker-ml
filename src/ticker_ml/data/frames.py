@@ -104,22 +104,52 @@ def save_prices(frame: pd.DataFrame, path: str | Path) -> Path:
     return path
 
 
-def _records(path: Path) -> list[dict[str, Any]]:
+def validate_signal_record(record: Any, *, location: str) -> dict[str, Any]:
+    """Validate one canonical signal record before it crosses the file seam."""
+    if not isinstance(record, dict):
+        raise DataContractError(f"{location}: expected a JSON object")
+    missing = [field for field in SIGNAL_FIELDS if field not in record]
+    if missing:
+        raise DataContractError(f"{location}: missing field(s) {missing}")
+    return record
+
+
+def parse_signal_lines(lines: Iterable[str], *, source: str) -> list[dict[str, Any]]:
+    """Parse JSONL text, rejecting non-object records with their line number."""
     records: list[dict[str, Any]] = []
-    for lineno, line in enumerate(path.read_text().splitlines(), start=1):
+    for lineno, line in enumerate(lines, start=1):
         if not line.strip():
             continue
         try:
             record = json.loads(line)
         except json.JSONDecodeError as exc:
-            raise DataContractError(f"{path}:{lineno}: invalid JSON ({exc})") from exc
+            raise DataContractError(f"{source}:{lineno}: invalid JSON ({exc})") from exc
         if not isinstance(record, dict):
-            raise DataContractError(f"{path}:{lineno}: expected a JSON object")
-        missing = [field for field in SIGNAL_FIELDS if field not in record]
-        if missing:
-            raise DataContractError(f"{path}:{lineno}: missing field(s) {missing}")
+            raise DataContractError(f"{source}:{lineno}: expected a JSON object")
         records.append(record)
     return records
+
+
+def signals_from_records(records: list[dict[str, Any]], *, source: str) -> pd.DataFrame:
+    """Validate canonical signal records and build their UTC-indexed frame."""
+    if not records:
+        raise DataContractError(f"{source}: contains no signal vectors")
+    validated = [
+        validate_signal_record(record, location=f"{source} record {position}")
+        for position, record in enumerate(records, start=1)
+    ]
+    frame = pd.DataFrame.from_records(validated)
+    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="coerce")
+    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="coerce")
+    frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
+    frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=source)
+    frame = frame.sort_index()
+    frame = frame[~frame.index.duplicated(keep="last")]
+    tickers = sorted({str(ticker) for ticker in frame["ticker"]})
+    out = frame.loc[:, list(SIGNAL_COLUMNS)]
+    out.attrs["ticker"] = tickers[0] if len(tickers) == 1 else None
+    out.attrs["tickers"] = tickers
+    return out
 
 
 def load_signals(path: str | Path) -> pd.DataFrame:
@@ -132,29 +162,19 @@ def load_signals(path: str | Path) -> pd.DataFrame:
     path = Path(path)
     if not path.is_file():
         raise DataContractError(f"signals file not found: {path}")
-    records = _records(path)
-    if not records:
-        raise DataContractError(f"{path}: contains no signal vectors")
-
-    frame = pd.DataFrame.from_records(records)
-    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="coerce")
-    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="coerce")
-    frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
-    frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=str(path))
-    frame = frame.sort_index()
-    frame = frame[~frame.index.duplicated(keep="last")]
-    tickers = sorted({str(t) for t in (frame["ticker"] if "ticker" in frame.columns else [])})
-    out = frame.loc[:, list(SIGNAL_COLUMNS)]
-    out.attrs["ticker"] = tickers[0] if len(tickers) == 1 else None
-    out.attrs["tickers"] = tickers
-    return out
+    records = parse_signal_lines(path.read_text().splitlines(), source=str(path))
+    return signals_from_records(records, source=str(path))
 
 
 def write_signals(records: Iterable[dict[str, Any]], path: str | Path) -> Path:
-    """Write already-validated canonical records to JSONL."""
+    """Validate and write canonical records to JSONL."""
+    validated = [
+        validate_signal_record(record, location=f"signals record {position}")
+        for position, record in enumerate(records, start=1)
+    ]
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps(record, sort_keys=True) for record in records]
+    lines = [json.dumps(record, sort_keys=True) for record in validated]
     path.write_text("\n".join(lines) + ("\n" if lines else ""))
     return path
 

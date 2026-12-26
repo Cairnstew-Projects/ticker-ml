@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ticker_ml.config import Config, slugify_ticker
+from ticker_ml.errors import DataContractError
 
 
 def test_slugify_ticker() -> None:
@@ -39,5 +40,19 @@ def test_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def test_from_env_rejects_bad_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TICKER_ML_TIMEOUT", "0")
+    with pytest.raises(ValueError):
+        Config.from_env()
+
+
+def test_paths_reject_unsafe_timeframe() -> None:
+    config = Config(data_dir=Path("data"))
+    with pytest.raises(DataContractError):
+        config.prices_path("BTC/USD", "../1h")
+    with pytest.raises(DataContractError):
+        config.prices_path("BTC/USD", "..")
+
+
+def test_from_env_rejects_non_finite_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TICKER_ML_TIMEOUT", "nan")
     with pytest.raises(ValueError):
         Config.from_env()

@@ -18,7 +18,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
-from ..config import Config, slugify_ticker, utc_stamp
+from ..config import Config, normalize_timeframe, slugify_ticker, utc_stamp
 from ..data.frames import align, load_prices, load_signals
 from ..errors import DataContractError, TickerMLError
 from .diversify import ShortlistSelection, select_shortlist
@@ -198,19 +198,12 @@ class ScanResult:
         }
 
 
-def _check_timeframe(timeframe: str) -> str:
-    cleaned = timeframe.strip().lower()
-    if not cleaned or "/" in cleaned or cleaned in {".", ".."}:
-        raise DataContractError(f"invalid timeframe {timeframe!r}")
-    return cleaned
-
-
 def discover_tickers(data_dir: str | Path, timeframe: str = "1h") -> tuple[TickerInput, ...]:
     """Find ``<LABEL>_<timeframe>_prices.csv`` files and their sibling signals."""
     folder = Path(data_dir)
     if not folder.is_dir():
         raise DataContractError(f"data directory not found: {folder}")
-    suffix = f"_{_check_timeframe(timeframe)}_prices.csv"
+    suffix = f"_{normalize_timeframe(timeframe)}_prices.csv"
     candidates: list[TickerInput] = []
     for path in sorted(folder.glob(f"*{suffix}")):
         label = path.name[: -len(suffix)]
@@ -235,7 +228,7 @@ def ticker_inputs(
 ) -> tuple[TickerInput, ...]:
     """Build canonical paths for explicitly named tickers."""
     config = config or Config.from_env()
-    cleaned = _check_timeframe(timeframe)
+    cleaned = normalize_timeframe(timeframe)
     seen: set[str] = set()
     inputs: list[TickerInput] = []
     for ticker in tickers:
