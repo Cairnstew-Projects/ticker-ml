@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+from .errors import DataContractError
 
 DEFAULT_DATA_DIR = Path("data")
 DEFAULT_RUNS_DIR = Path("runs")
@@ -21,6 +24,14 @@ def slugify_ticker(ticker: str) -> str:
     if not slug:
         raise ValueError(f"cannot derive a file name from ticker {ticker!r}")
     return slug.upper()
+
+
+def normalize_timeframe(timeframe: str) -> str:
+    """Validate a timeframe for use in canonical file names."""
+    cleaned = timeframe.strip().lower()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or cleaned in {".", ".."}:
+        raise DataContractError(f"invalid timeframe {timeframe!r}")
+    return cleaned
 
 
 def utc_stamp() -> str:
@@ -59,12 +70,14 @@ class Config:
     news_signals_bin: str | None = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
 
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.timeout_seconds) or self.timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be a positive finite number")
+
     @classmethod
     def from_env(cls) -> Config:
         raw_timeout = os.environ.get("TICKER_ML_TIMEOUT")
         timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
-        if timeout <= 0:
-            raise ValueError("TICKER_ML_TIMEOUT must be positive")
         return cls(
             data_dir=_path_from_env("TICKER_ML_DATA_DIR", DEFAULT_DATA_DIR),
             runs_dir=_path_from_env("TICKER_ML_RUNS_DIR", DEFAULT_RUNS_DIR),
@@ -74,7 +87,9 @@ class Config:
         )
 
     def prices_path(self, ticker: str, timeframe: str) -> Path:
-        return self.data_dir / f"{slugify_ticker(ticker)}_{timeframe}_prices.csv"
+        return (
+            self.data_dir / f"{slugify_ticker(ticker)}_{normalize_timeframe(timeframe)}_prices.csv"
+        )
 
     def signals_path(self, ticker: str) -> Path:
         return self.data_dir / f"{slugify_ticker(ticker)}_signals.jsonl"

@@ -326,3 +326,11 @@ def test_fetch_reports_missing_source(
     monkeypatch.delenv("TICKER_ML_TICKERKIT", raising=False)
     assert main(["fetch", "BTC/USD"]) == 1
     assert "tickerkit was not found" in capsys.readouterr().err
+
+
+def test_show_rejects_malformed_metrics(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "metrics.json").write_text('{"test": {"n": 1}}\n')
+    assert main(["show", "--run", str(run)]) == 1
+    assert "invalid test metrics" in capsys.readouterr().err

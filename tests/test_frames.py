@@ -199,3 +199,8 @@ def test_signals_missing_field(tmp_path: Path) -> None:
     path.write_text(json.dumps({"ticker": "BTC", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
     with pytest.raises(DataContractError):
         load_signals(path)
+
+
+def test_write_signals_rejects_missing_fields(tmp_path: Path) -> None:
+    with pytest.raises(DataContractError, match="missing field"):
+        write_signals([{"ticker": "BTC"}], tmp_path / "signals.jsonl")

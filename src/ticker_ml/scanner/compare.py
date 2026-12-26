@@ -64,19 +64,26 @@ class ScanSnapshot:
         for position, row in enumerate(rows, start=1):
             if not isinstance(row, dict) or "label" not in row:
                 raise TickerMLError(f"{path}: ranking row {position} has no label")
-            score = row.get("score") or {}
+            score = row.get("score")
+            if score is None:
+                score = {}
+            if not isinstance(score, dict):
+                raise TickerMLError(f"{path}: ranking row {position} score is not an object")
             try:
                 total = float(score.get("total", 0.0))
             except (TypeError, ValueError) as exc:
                 raise TickerMLError(
                     f"{path}: ranking row {position} has a non-numeric score"
                 ) from exc
+            reasons = row.get("reasons") or ()
+            if not isinstance(reasons, (list, tuple)):
+                raise TickerMLError(f"{path}: ranking row {position} reasons is not a list")
             ranking[str(row["label"])] = RankSnapshot(
                 label=str(row["label"]),
                 rank=position,
                 eligible=bool(row.get("eligible", False)),
                 score=total,
-                reasons=tuple(str(reason) for reason in row.get("reasons") or ()),
+                reasons=tuple(str(reason) for reason in reasons),
             )
         return cls(
             run_dir=folder,
