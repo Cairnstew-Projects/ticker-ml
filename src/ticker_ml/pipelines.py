@@ -35,6 +35,9 @@ class DataInspection:
     end: pd.Timestamp
     spacing: str
     aligned_rows: int
+    gap_count: int
+    missing_bars: int
+    max_gap_bars: int
     news_coverage: float
     missing: dict[str, float]
 
@@ -45,6 +48,9 @@ class DataInspection:
             "end": self.end.isoformat(),
             "spacing": self.spacing,
             "aligned_rows": self.aligned_rows,
+            "gap_count": self.gap_count,
+            "missing_bars": self.missing_bars,
+            "max_gap_bars": self.max_gap_bars,
             "news_coverage": self.news_coverage,
             "missing": dict(self.missing),
         }
@@ -59,7 +65,8 @@ def inspect_prices(
     """Summarise canonical files without building splits or training."""
     prices = load_prices(prices_path)
     signals = load_signals(signals_path) if signals_path is not None else None
-    frame = align(prices, signals, frequency=frequency)
+    bucket = frequency or infer_frequency(pd.DatetimeIndex(prices.index))
+    frame = align(prices, signals, frequency=bucket)
     signals_missing = frame["signals_missing"].to_numpy(dtype="float64")
     news_coverage = float(1.0 - signals_missing.mean())
     missing = {
@@ -67,12 +74,25 @@ def inspect_prices(
         for column in PRICE_COLUMNS
         if column in frame.columns
     }
+    index = pd.DatetimeIndex(frame.index)
+    gap_steps: list[int] = []
+    if len(index) > 1:
+        nanos = pd.tseries.frequencies.to_offset(bucket).nanos
+        bucket_delta = pd.Timedelta(nanos, unit="ns")
+        steps = (index[1:] - index[:-1]) / bucket_delta
+        gap_steps = [round(float(step)) - 1 for step in steps if step > 1.0]
+    gap_count = len(gap_steps)
+    missing_bars = sum(gap_steps)
+    max_gap_bars = max(gap_steps, default=0)
     return DataInspection(
         bars=len(prices),
         start=cast(pd.Timestamp, pd.Timestamp(str(prices.index.min()))),
         end=cast(pd.Timestamp, pd.Timestamp(str(prices.index.max()))),
-        spacing=frequency or infer_frequency(pd.DatetimeIndex(prices.index)),
+        spacing=bucket,
         aligned_rows=len(frame),
+        gap_count=gap_count,
+        missing_bars=missing_bars,
+        max_gap_bars=max_gap_bars,
         news_coverage=news_coverage,
         missing=missing,
     )

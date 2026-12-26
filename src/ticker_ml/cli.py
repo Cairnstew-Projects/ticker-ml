@@ -135,6 +135,10 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         return 0
     print(f"prices: {report.bars} bars, {report.start.isoformat()} -> {report.end.isoformat()}")
     print(f"spacing: {report.spacing}")
+    print(
+        f"gaps: {report.gap_count} "
+        f"(missing {report.missing_bars} bars, largest {report.max_gap_bars} bars)"
+    )
     print(f"aligned rows: {report.aligned_rows}")
     print(f"news coverage: {report.news_coverage * 100.0:.1f}% of bars")
     if report.news_coverage == 0.0:
