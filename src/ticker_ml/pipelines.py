@@ -77,7 +77,9 @@ def inspect_prices(
     index = pd.DatetimeIndex(frame.index)
     gap_steps: list[int] = []
     if len(index) > 1:
-        steps = (index[1:] - index[:-1]) / pd.Timedelta(bucket)
+        nanos = pd.tseries.frequencies.to_offset(bucket).nanos
+        bucket_delta = pd.Timedelta(nanos, unit="ns")
+        steps = (index[1:] - index[:-1]) / bucket_delta
         gap_steps = [round(float(step)) - 1 for step in steps if step > 1.0]
     gap_count = len(gap_steps)
     missing_bars = sum(gap_steps)

@@ -90,6 +90,9 @@ def test_inspect_reports_price_gaps(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert payload["missing_bars"] == 3
     assert payload["max_gap_bars"] == 2
 
+    assert main(["inspect", "--prices", str(prices), "--frequency", "h", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["gap_count"] == 2
+
     assert main(["inspect", "--prices", str(prices)]) == 0
     text = capsys.readouterr().out
     assert "gaps: 2 (missing 3 bars, largest 2 bars)" in text
