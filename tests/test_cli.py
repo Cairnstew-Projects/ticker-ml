@@ -65,6 +65,9 @@ def test_inspect_summarises_canonical_files(
     assert payload["bars"] == 100
     assert payload["aligned_rows"] == 100
     assert payload["spacing"] == "1h"
+    assert payload["gap_count"] == 0
+    assert payload["missing_bars"] == 0
+    assert payload["max_gap_bars"] == 0
     assert payload["news_coverage"] == pytest.approx(0.5)
     assert payload["missing"]["close"] == 0.0
     assert payload["missing"]["volume"] == 1.0
@@ -73,6 +76,23 @@ def test_inspect_summarises_canonical_files(
     text = capsys.readouterr().out
     assert "news coverage: 0.0% of bars" in text
     assert "sentiment columns are neutral" in text
+
+
+def test_inspect_reports_price_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    series = make_series(SyntheticSpec(length=12, seed=5)).rename(columns={"value": "close"})
+    gapped = series.drop(series.index[[3, 4, 8]])
+    prices = save_prices(gapped, tmp_path / "prices.csv")
+
+    assert main(["inspect", "--prices", str(prices), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["bars"] == 9
+    assert payload["gap_count"] == 2
+    assert payload["missing_bars"] == 3
+    assert payload["max_gap_bars"] == 2
+
+    assert main(["inspect", "--prices", str(prices)]) == 0
+    text = capsys.readouterr().out
+    assert "gaps: 2 (missing 3 bars, largest 2 bars)" in text
 
 
 def test_show_reads_metrics(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
