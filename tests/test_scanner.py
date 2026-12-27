@@ -434,3 +434,15 @@ def test_compare_rejects_malformed_score(tmp_path: Path) -> None:
     (before / "scan.json").write_text(json.dumps({"ranking": [{"label": "AAA", "score": 5}]}))
     with pytest.raises(TickerMLError, match="score is not an object"):
         compare_scans(before, before)
+
+
+def test_compare_rejects_overflowing_score(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    before = tmp_path / "before"
+    before.mkdir()
+    (before / "scan.json").write_text(
+        json.dumps({"ranking": [{"label": "AAA", "score": {"total": 10**400}}]})
+    )
+    with pytest.raises(TickerMLError, match="non-numeric score"):
+        compare_scans(before, before)

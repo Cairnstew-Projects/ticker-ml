@@ -71,7 +71,7 @@ class ScanSnapshot:
                 raise TickerMLError(f"{path}: ranking row {position} score is not an object")
             try:
                 total = float(score.get("total", 0.0))
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 raise TickerMLError(
                     f"{path}: ranking row {position} has a non-numeric score"
                 ) from exc

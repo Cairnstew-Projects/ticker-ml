@@ -29,7 +29,8 @@ def slugify_ticker(ticker: str) -> str:
 def normalize_timeframe(timeframe: str) -> str:
     """Validate a timeframe for use in canonical file names."""
     cleaned = timeframe.strip().lower()
-    if not cleaned or "/" in cleaned or "\\" in cleaned or cleaned in {".", ".."}:
+    unsafe = any(char in "/\\*?[]" or char.isspace() or not char.isprintable() for char in cleaned)
+    if not cleaned or cleaned in {".", ".."} or unsafe:
         raise DataContractError(f"invalid timeframe {timeframe!r}")
     return cleaned
 

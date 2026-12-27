@@ -50,6 +50,10 @@ def test_paths_reject_unsafe_timeframe() -> None:
         config.prices_path("BTC/USD", "../1h")
     with pytest.raises(DataContractError):
         config.prices_path("BTC/USD", "..")
+    with pytest.raises(DataContractError):
+        config.prices_path("BTC/USD", "*")
+    with pytest.raises(DataContractError):
+        config.prices_path("BTC/USD", "1 h")
 
 
 def test_from_env_rejects_non_finite_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
