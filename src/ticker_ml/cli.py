@@ -361,13 +361,29 @@ def cmd_predict(args: argparse.Namespace) -> int:
     split = {"train": data.train, "val": data.val, "test": data.test}[args.split]
     frame = predict_split(checkpoint, split)
     metrics = evaluate_predictions(split.y, frame["predicted"].to_numpy(), split.last_observed)
-    print(f"run: {args.run}")
-    print(f"split: {args.split}  samples: {len(frame)}")
-    print(metrics_block(metrics))
+    out: Path | None = None
     if args.out is not None:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         frame.to_csv(out, date_format="%Y-%m-%dT%H:%M:%SZ")
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "run": str(args.run),
+                    "split": args.split,
+                    "samples": len(frame),
+                    "metrics": metrics.to_dict(),
+                    "out": str(out) if out is not None else None,
+                },
+                indent=2,
+            )
+        )
+        return 0
+    print(f"run: {args.run}")
+    print(f"split: {args.split}  samples: {len(frame)}")
+    print(metrics_block(metrics))
+    if out is not None:
         print(f"wrote {out}")
     return 0
 
@@ -721,6 +737,7 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument("--split", choices=("train", "val", "test"), default="test")
     predict.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
     predict.add_argument("--out", type=Path, default=None, help="write predictions as CSV")
+    predict.add_argument("--json", action="store_true", help="print metrics as JSON")
     predict.set_defaults(func=cmd_predict)
 
     profiles = sub.add_parser(
