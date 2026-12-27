@@ -204,3 +204,30 @@ def test_signals_missing_field(tmp_path: Path) -> None:
 def test_write_signals_rejects_missing_fields(tmp_path: Path) -> None:
     with pytest.raises(DataContractError, match="missing field"):
         write_signals([{"ticker": "BTC"}], tmp_path / "signals.jsonl")
+
+
+def test_load_signals_preserves_duplicate_timestamps_for_align(tmp_path: Path) -> None:
+    records = [
+        {
+            "ticker": "BTC_USD",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "sentiment_score": 0.2,
+            "article_count": 1,
+            "novelty_flag": False,
+        },
+        {
+            "ticker": "BTC_USD",
+            "timestamp": "2026-01-01T00:00:00Z",
+            "sentiment_score": 0.4,
+            "article_count": 2,
+            "novelty_flag": True,
+        },
+    ]
+    path = write_signals(records, tmp_path / "signals.jsonl")
+    loaded = load_signals(path)
+    assert len(loaded) == 2
+    prices = _prices(["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"], [100.0, 101.0])
+    frame = align(prices, loaded)
+    assert frame["sentiment_score"].tolist() == pytest.approx([0.3, 0.0])
+    assert frame["article_count"].tolist() == pytest.approx([3.0, 0.0])
+    assert frame["novelty_flag"].tolist() == pytest.approx([1.0, 0.0])

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -49,6 +49,12 @@ class ProfileSuiteEntry:
                 "universe": len(self.result.ranks) + len(self.result.errors),
                 "scanned": len(self.result.ranks),
                 "eligible": len(self.result.eligible),
+                "signals_present": {
+                    rank.label: rank.signals is not None for rank in self.result.ranks
+                },
+                "news_coverage": {
+                    rank.label: rank.features.news_coverage for rank in self.result.ranks
+                },
                 "shortlist": list(self.result.shortlist.labels),
                 "scan_json": str(self.run_dir / "scan.json"),
                 "scan": self.result.to_dict(),
@@ -67,6 +73,8 @@ class ScannerSuiteResult:
     universe: tuple[str, ...]
     profiles: tuple[ProfileSuiteEntry, ...]
     as_of: str | None = None
+    signals_present: dict[str, bool] = field(default_factory=dict)
+    news_coverage: dict[str, float] = field(default_factory=dict)
 
     @property
     def failed(self) -> tuple[ProfileSuiteEntry, ...]:
@@ -78,6 +86,8 @@ class ScannerSuiteResult:
             "as_of": self.as_of,
             "timeframe": self.timeframe,
             "universe": list(self.universe),
+            "signals_present": dict(self.signals_present),
+            "news_coverage": dict(self.news_coverage),
             "profile_count": len(self.profiles),
             "failed": len(self.failed),
             "out_dir": str(self.out_dir),
@@ -162,6 +172,12 @@ def run_profile_suite(
             )
         )
 
+    coverage: dict[str, float] = {}
+    for entry in entries:
+        if entry.result is None:
+            continue
+        for rank in entry.result.ranks:
+            coverage.setdefault(rank.label, rank.features.news_coverage)
     suite = ScannerSuiteResult(
         created_at=created_at,
         out_dir=suite_dir,
@@ -169,6 +185,8 @@ def run_profile_suite(
         universe=tuple(item.label for item in items),
         profiles=tuple(entries),
         as_of=str(as_of) if as_of is not None else None,
+        signals_present={item.label: item.signals is not None for item in items},
+        news_coverage=coverage,
     )
     (suite_dir / "suite.json").write_text(json.dumps(suite.to_dict(), indent=2) + "\n")
     return suite

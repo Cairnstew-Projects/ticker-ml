@@ -26,16 +26,32 @@ The canonical ticker-news-signals record, one object per line:
 {"ticker":"ETH_USD","timestamp":"2026-12-01T00:00:00Z","sentiment_score":0.12,"article_count":3,"novelty_flag":false}
 ```
 
-- One record per non-empty UTC hour (the file is sparse).
-- `ticker-ml signals` uses `ticker-news-signals history` (Wayback archive). A
-  live timer can instead run `ticker-news-signals pull --append --output <file>`.
+- One record per non-empty UTC hour (the file is sparse). Duplicate timestamps
+  are preserved so `align` aggregates every vector in the bucket.
+- Optional extended fields emitted by `--extended` are preserved:
+  `source_count`, `sentiment_std`, and `scorer_std`.
+- `ticker-ml signals` uses `ticker-news-signals history --extended` (Wayback
+  archive). A live timer can instead run
+  `ticker-news-signals pull --append --output <file>`.
+
+## Fetch metadata sidecars
+
+Fetch writes `<file>.meta.json` next to each canonical file, for example
+`BTC_USD_1h_prices.meta.json` and `BTC_USD_signals.meta.json`. Each sidecar
+records `ticker`, `timeframe`, `command`, `created_at`, `input_rows`, `rows`,
+`dropped_rows`, `missing_cells` (per-field missing share), and `coverage`
+(producer coverage when supplied, plus field coverage and time bounds). The
+scanner preflight reads these files offline without calling the producers.
 
 ## Joining
 
 `ticker_ml.data.align` floors both sides to the inferred bar spacing and
-left-joins. An hour without news gets `signals_missing = 1` and neutral values,
-so the model can learn to discount absent news instead of treating a fabricated
-zero as a confident neutral score.
+left-joins. Multiple signal vectors in the same bucket are aggregated: mean
+`sentiment_score`, summed `article_count`, max `novelty_flag`, summed
+`source_count`, and mean `sentiment_std`/`scorer_std` when present. An hour
+without news gets `signals_missing = 1` and neutral values, so the model can
+learn to discount absent news instead of treating a fabricated zero as a
+confident neutral score.
 
 ## Derived features
 

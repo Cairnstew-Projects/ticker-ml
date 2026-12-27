@@ -30,6 +30,7 @@ from ticker_ml.data.frames import (
     load_prices,
     load_signals,
     save_prices,
+    sidecar_path,
     write_signals,
 )
 from ticker_ml.errors import DataContractError, TickerMLError
@@ -145,6 +146,7 @@ def _check_database(data_dir: Path, timeframe: str) -> tuple[list[str], bool]:
         return lines, ok
 
     lines.append(f"- canonical files: {len(inputs)} ticker(s) for timeframe {timeframe!r}")
+    signal_count = 0
     for item in inputs:
         try:
             prices = load_prices(item.prices)
@@ -163,7 +165,26 @@ def _check_database(data_dir: Path, timeframe: str) -> tuple[list[str], bool]:
         detail = f"- {item.label}: {len(prices)} bars, {prices.index.min()} -> {prices.index.max()}"
         detail += f"; missing cells: {missing_text}" if missing_text else "; no missing cells"
         lines.append(detail)
+        meta = sidecar_path(item.prices)
+        if meta.is_file():
+            try:
+                metadata = json.loads(meta.read_text())
+            except (OSError, json.JSONDecodeError) as exc:
+                lines.append(f"- FAIL {item.label}: metadata sidecar unreadable ({exc})")
+                ok = False
+            else:
+                if not isinstance(metadata, dict):
+                    lines.append(f"- FAIL {item.label}: metadata sidecar is not a JSON object")
+                    ok = False
+                else:
+                    lines.append(
+                        f"  - metadata: rows={metadata.get('rows')}, "
+                        f"dropped={metadata.get('dropped_rows')}, "
+                        f"missing={metadata.get('missing_cells')}, "
+                        f"coverage={metadata.get('coverage')}"
+                    )
         if item.signals is not None:
+            signal_count += 1
             try:
                 signals = load_signals(item.signals)
             except (DataContractError, ValueError) as exc:
@@ -171,6 +192,11 @@ def _check_database(data_dir: Path, timeframe: str) -> tuple[list[str], bool]:
                 ok = False
                 continue
             lines.append(f"  - signals: {len(signals)} vector(s), sparse by contract")
+    if signal_count == 0:
+        lines.append("- FAIL no signal files found for the canonical tickers; news coverage is 0")
+        ok = False
+    else:
+        lines.append(f"- signal files: {signal_count}/{len(inputs)} ticker(s)")
     return lines, ok
 
 
@@ -254,6 +280,8 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
         f"timeframe: {payload.get('timeframe')}"
     )
     profiles = payload.get("profiles", [])
+    saw_rank = False
+    saw_signals = False
     for entry in profiles:
         name = entry.get("profile", "?")
         if entry.get("error"):
@@ -273,6 +301,15 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
             lines.append(f"- FAIL {name}: scan.json missing from artifact")
             ok = False
         ranking = scan.get("ranking") or []
+        if ranking:
+            saw_rank = True
+            signal_count = sum(
+                1 for rank in ranking if isinstance(rank, dict) and rank.get("signals") is not None
+            )
+            if signal_count:
+                saw_signals = True
+        else:
+            signal_count = 0
         top = ranking[0] if ranking else None
         top_text = (
             f"{top.get('label')} {top.get('score', {}).get('total', 0):.1f}"
@@ -281,7 +318,8 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
         )
         lines.append(
             f"- {name}: scanned={entry.get('scanned')}, eligible={entry.get('eligible')}, "
-            f"top={top_text}, errors={len(scan.get('errors') or [])}"
+            f"top={top_text}, signals={signal_count}/{len(ranking)}, "
+            f"errors={len(scan.get('errors') or [])}"
         )
         skipped = [
             rank.get("label")
@@ -301,6 +339,11 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
                 f"  - all scanned tickers were ineligible ({', '.join(skipped)}): "
                 f"{'; '.join(reasons[:3]) or 'see scan.json'}"
             )
+    if saw_rank and not saw_signals:
+        lines.append(
+            "- FAIL no scanned ticker has a signals file; news scores use zero observed signal"
+        )
+        ok = False
     if ok:
         lines.append("- suite artifact schema and per-profile files: ok")
     return lines, ok

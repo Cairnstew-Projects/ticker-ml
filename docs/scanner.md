@@ -211,18 +211,14 @@ The next step is not "trade the top row". It is to train and evaluate the top
 rows with the chronological split and the naive baseline (`ticker-ml train`),
 preferably across several seeds and rolling folds.
 
-## Deferred inputs (upstream)
+## Producer coverage and extended signals
 
-Two capabilities were deliberately not built because the canonical files do
-not carry the input yet:
+`ticker-news-signals history --extended` now supplies historical news breadth
+and disagreement (`source_count`, `sentiment_std`, `scorer_std`); the contract
+and `align` preserve those optional fields. Fetch also writes a
+`<file>.meta.json` sidecar with producer coverage, missing-cell shares, row and
+dropped-row counts, and provenance. Scanner artifacts expose per-ticker signal
+presence and news coverage, and the preflight reads the sidecars offline.
 
-- Historical news breadth/disagreement (`source_count`, `sentiment_std`,
-  `scorer_std`). `ticker-news-signals pull --extended` emits them, but its
-  `history` command only writes the canonical five-field record; upstream
-  issue tracks adding `--extended` to `history`.
-- Point-in-time market cap / venue metadata for market-cap or listing-quality
-  screening. `tickerkit --json` exposes `market_cap`/`fdv`/venues on a current
-  snapshot, but `--history --json` carries only identity plus candles/coverage;
-  upstream issue tracks exposing point-in-time metadata in history responses.
-
-Both remain triage inputs only; neither becomes a forecast or a trade signal.
+Point-in-time derivatives and market metadata remain triage inputs only; none
+of these fields becomes a forecast or a trade signal.

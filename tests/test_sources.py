@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from ticker_ml.config import Config
-from ticker_ml.data.frames import load_prices
+from ticker_ml.data.frames import align, load_prices, load_signals, sidecar_path
 from ticker_ml.errors import DataContractError, SourceUnavailableError, TickerMLError
 from ticker_ml.sources import (
     candles_to_frame,
@@ -169,3 +169,121 @@ def test_malformed_history_payload_is_a_contract_error() -> None:
         _ohlcv_candles({"consensus": "not-an-object"}, source="tickerkit")
     with pytest.raises(DataContractError, match="series"):
         _ohlcv_candles({"series": [{"candles": "nope"}]}, source="tickerkit")
+
+
+def test_fetch_signals_rejects_wrong_ticker_before_writing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = {
+        "ticker": "ETH_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.1,
+        "article_count": 2,
+        "novelty_flag": False,
+    }
+    monkeypatch.setattr(
+        "ticker_ml.sources._run", lambda command, timeout: json.dumps(record) + "\n"
+    )
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    with pytest.raises(DataContractError, match="does not match requested ticker"):
+        fetch_signals(
+            "BTC/USD", start="2026-01-01", end="2026-01-02", config=Config(data_dir=tmp_path)
+        )
+    assert not (tmp_path / "BTC_USD_signals.jsonl").exists()
+    assert not sidecar_path(tmp_path / "BTC_USD_signals.jsonl").exists()
+
+
+def test_fetch_signals_requests_extended_and_preserves_optional_fields(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    commands: list[list[str]] = []
+    record = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.25,
+        "article_count": 3,
+        "novelty_flag": True,
+        "source_count": 4,
+        "sentiment_std": 0.12,
+        "scorer_std": 0.05,
+    }
+
+    def fake_run(command: list[str], timeout: float) -> str:
+        commands.append(command)
+        return json.dumps(record) + "\n"
+
+    monkeypatch.setattr("ticker_ml.sources._run", fake_run)
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    config = Config(data_dir=tmp_path)
+    result = fetch_signals("BTC/USD", start="2026-01-01", end="2026-01-02", config=config)
+    assert "--extended" in commands[0]
+    loaded = load_signals(result.path)
+    assert loaded["source_count"].tolist() == [4.0]
+    assert loaded["sentiment_std"].tolist() == pytest.approx([0.12])
+    assert loaded["scorer_std"].tolist() == pytest.approx([0.05])
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    assert metadata["ticker"] == "BTC/USD"
+    assert metadata["rows"] == 1
+    assert metadata["dropped_rows"] == 0
+    assert metadata["coverage"]["extended_fields"]["source_count"] is True
+
+
+def test_fetch_prices_writes_metadata_sidecar_with_producer_coverage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = _history_payload()
+    payload["consensus"]["coverage"] = {"sources": 3}
+    payload["consensus"]["candles"].append(
+        {"timestamp": "2026-01-01T02:00:00Z", "open": 2.0, "high": 2.0, "low": 2.0}
+    )
+    payload["consensus"]["candles"][0]["volume"] = None
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: json.dumps(payload))
+    monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
+    config = Config(data_dir=tmp_path)
+    result = fetch_prices("BTC/USD", timeframe="1h", start="2026-01-01", config=config)
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    assert metadata["ticker"] == "BTC/USD"
+    assert metadata["timeframe"] == "1h"
+    assert metadata["input_rows"] == 3
+    assert metadata["rows"] == 2
+    assert metadata["dropped_rows"] == 1
+    assert metadata["missing_cells"]["volume"] == pytest.approx(0.5)
+    assert metadata["coverage"]["coverage"] == {"sources": 3}
+    assert "command" in metadata and "created_at" in metadata
+
+
+def test_fetch_prices_sidecar_missing_volume_when_column_absent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = {"consensus": {"candles": [{"timestamp": "2026-01-01T00:00:00Z", "close": 1.0}]}}
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: json.dumps(payload))
+    monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
+    config = Config(data_dir=tmp_path)
+    result = fetch_prices("BTC/USD", timeframe="1h", config=config)
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    assert metadata["missing_cells"]["volume"] == pytest.approx(1.0)
+
+
+def test_extended_signals_survive_align() -> None:
+    import pandas as pd
+
+    record = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.25,
+        "article_count": 3,
+        "novelty_flag": True,
+        "source_count": 4,
+        "sentiment_std": 0.12,
+        "scorer_std": 0.05,
+    }
+    from ticker_ml.data.frames import signals_from_records
+
+    signals = signals_from_records([record], source="test")
+    prices = pd.DataFrame(
+        {"close": [100.0]}, index=pd.DatetimeIndex(["2026-01-01T00:00:00Z"], name="timestamp")
+    )
+    frame = align(prices, signals)
+    assert frame["source_count"].tolist() == [4.0]
+    assert frame["sentiment_std"].tolist() == pytest.approx([0.12])
+    assert frame["scorer_std"].tolist() == pytest.approx([0.05])

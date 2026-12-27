@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -175,6 +175,7 @@ class ScanResult:
     table: str
     run_dir: Path
     created_at: str
+    as_of: str | None = None
     shortlist: ShortlistSelection = field(default_factory=lambda: ShortlistSelection(labels=()))
 
     @property
@@ -188,10 +189,13 @@ class ScanResult:
     def to_dict(self) -> dict[str, Any]:
         return {
             "created_at": self.created_at,
+            "as_of": self.as_of,
             "spec": self.spec.to_dict(),
             "universe": len(self.ranks) + len(self.errors),
             "scanned": len(self.ranks),
             "eligible": len(self.eligible),
+            "signals_present": {rank.label: rank.signals is not None for rank in self.ranks},
+            "news_coverage": {rank.label: rank.features.news_coverage for rank in self.ranks},
             "ranking": [rank.to_dict() for rank in self.ranks],
             "shortlist": self.shortlist.to_dict(),
             "errors": [error.to_dict() for error in self.errors],
@@ -415,6 +419,11 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
         "score_std",
         "score_min",
         "score_max",
+        "start",
+        "end",
+        "lookback_bars",
+        "warnings",
+        "signals",
     ]
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns)
@@ -451,6 +460,11 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
                     "score_std": (_csv_number(stability.std) if stability is not None else ""),
                     "score_min": (_csv_number(stability.minimum) if stability is not None else ""),
                     "score_max": (_csv_number(stability.maximum) if stability is not None else ""),
+                    "start": features.start.isoformat() if features.start is not None else "",
+                    "end": features.end.isoformat() if features.end is not None else "",
+                    "lookback_bars": features.lookback_bars,
+                    "warnings": "; ".join(features.warnings),
+                    "signals": rank.signals is not None,
                 }
             )
 
@@ -498,11 +512,20 @@ def run_scan(
     ordered = tuple(entry.rank for entry in entries)
     shown = ordered[: spec.top] if spec.top is not None else ordered
     returns = {entry.rank.label: entry.returns for entry in entries}
+    as_of_text = str(as_of) if as_of is not None else None
+    shortlist_scores = {rank.label: rank.score.total for rank in ordered}
     selection = select_shortlist(
         [rank.label for rank in ordered if rank.eligible],
         returns,
         limit=spec.shortlist,
         max_correlation=spec.max_correlation,
+    )
+    selection = replace(
+        selection,
+        profile=spec.profile,
+        timeframe=spec.timeframe,
+        as_of=as_of_text,
+        scores={label: shortlist_scores[label] for label in selection.labels},
     )
 
     run_dir = (
@@ -517,6 +540,7 @@ def run_scan(
         table=scan_table(shown, spec, tuple(errors), selection),
         run_dir=run_dir,
         created_at=created_at,
+        as_of=as_of_text,
         shortlist=selection,
     )
     (run_dir / "scan.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")

@@ -9,7 +9,7 @@ lookback window, so a shortlist does not hold several copies of the same move.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -42,12 +42,20 @@ class ShortlistSelection:
     excluded: tuple[CorrelationExclusion, ...] = ()
     limit: int | None = None
     max_correlation: float | None = None
+    profile: str | None = None
+    timeframe: str | None = None
+    as_of: str | None = None
+    scores: dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
             "labels": list(self.labels),
             "limit": self.limit,
             "max_correlation": self.max_correlation,
+            "profile": self.profile,
+            "timeframe": self.timeframe,
+            "as_of": self.as_of,
+            "scores": dict(self.scores),
             "excluded": [exclusion.to_dict() for exclusion in self.excluded],
         }
 

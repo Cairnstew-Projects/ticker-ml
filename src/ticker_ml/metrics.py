@@ -75,6 +75,8 @@ class Metrics:
     direction_accuracy: float
     naive_rmse: float = float("nan")
     skill_rmse: float = float("nan")
+    naive_smape: float = float("nan")
+    skill_smape: float = float("nan")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -93,6 +95,8 @@ class Metrics:
             direction_accuracy=float(data["direction_accuracy"]),
             naive_rmse=float(data.get("naive_rmse", float("nan"))),
             skill_rmse=float(data.get("skill_rmse", float("nan"))),
+            naive_smape=float(data.get("naive_smape", float("nan"))),
+            skill_smape=float(data.get("skill_smape", float("nan"))),
         )
 
 
@@ -101,7 +105,8 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
 
     ``last_observed`` is the value at the end of each input window: the naive
     forecast. ``skill_score`` is ``1 - model_mae / naive_mae``; ``skill_rmse``
-    is the same ratio on RMSE. Positive means the model beat persistence.
+    and ``skill_smape`` are the same ratio on RMSE and sMAPE. Positive means
+    the model beat persistence.
     """
     true, pred = _arrays(y_true, y_pred)
     naive = np.asarray(last_observed, dtype=np.float64).reshape(-1)
@@ -110,8 +115,14 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
 
     naive_mae = mae(true, naive)
     naive_rmse = rmse(true, naive)
+    naive_smape = smape(true, naive)
     skill = float("nan") if naive_mae <= EPSILON else 1.0 - mae(true, pred) / naive_mae
     skill_rmse = float("nan") if naive_rmse <= EPSILON else 1.0 - rmse(true, pred) / naive_rmse
+    skill_smape = (
+        float("nan")
+        if not np.isfinite(naive_smape) or naive_smape <= EPSILON
+        else 1.0 - smape(true, pred) / naive_smape
+    )
 
     moved = np.abs(true - naive) > EPSILON
     if moved.any():
@@ -133,4 +144,6 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
         direction_accuracy=direction,
         naive_rmse=naive_rmse,
         skill_rmse=skill_rmse,
+        naive_smape=naive_smape,
+        skill_smape=skill_smape,
     )
