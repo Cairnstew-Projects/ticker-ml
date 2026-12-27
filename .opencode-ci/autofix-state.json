@@ -61,6 +61,15 @@
         }
       ]
     },
+    "issue-19": {
+      "attempts": [
+        {
+          "issue": 19,
+          "at": "2026-12-27T00:52:06.481495707Z",
+          "outcome": "pending"
+        }
+      ]
+    },
     "pr-14": {
       "attempts": [
         {
@@ -496,6 +505,12 @@
       "fingerprint": "pr-18",
       "issue": 18,
       "at": "2026-12-27T00:50:58.824991508Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "issue-19",
+      "issue": 19,
+      "at": "2026-12-27T00:52:06.481495707Z"
     }
   ]
 }
