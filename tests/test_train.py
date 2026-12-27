@@ -135,3 +135,13 @@ def test_regularisation_knobs_train_and_round_trip(tmp_path: Path) -> None:
     for kwargs in ({"weight_decay": -1.0}, {"dropout": 1.0}, {"grad_clip": -0.1}):
         with pytest.raises(ValueError):
             TrainConfig(**kwargs)
+
+
+def test_malformed_checkpoint_is_actionable(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    run = tmp_path / "bad"
+    run.mkdir()
+    torch.save({"state_dict": {}}, run / "model.pt")
+    with pytest.raises(TickerMLError, match="invalid checkpoint"):
+        load_checkpoint(run)
