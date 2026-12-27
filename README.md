@@ -113,7 +113,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml walk-forward` | retrain per contiguous fold with purge gap and report skill distribution |
 | `ticker-ml scan` | rank fetched tickers by a transparent tradeability score |
 | `ticker-ml scan-suite` | run every registered scanner profile over one universe and write JSON results |
-| `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, optionally write CSV |
+| `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, write CSV or print JSON metrics |
 | `ticker-ml profiles` | list the named scanner profiles and their strategy defaults |
 | `ticker-ml show --run DIR` | print a saved run's metrics |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |

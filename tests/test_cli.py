@@ -180,6 +180,33 @@ def test_predict_reloads_run_and_writes_csv(
     assert rows[0] == "timestamp,actual,predicted,naive,residual"
     assert len(rows) == 1 + (int(220 * 0.15) - 8)
 
+    json_out = tmp_path / "predictions-json.csv"
+    assert (
+        main(
+            [
+                "predict",
+                "--run",
+                str(run),
+                "--prices",
+                str(prices),
+                "--split",
+                "test",
+                "--out",
+                str(json_out),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["run"] == str(run)
+    assert payload["split"] == "test"
+    assert payload["samples"] == len(rows) - 1
+    assert payload["metrics"]["n"] == payload["samples"]
+    assert payload["metrics"]["naive_mae"] > 0
+    assert payload["out"] == str(json_out)
+    assert json_out.is_file()
+
 
 def test_show_missing_run_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["show", "--run", str(tmp_path / "nope")]) == 1
