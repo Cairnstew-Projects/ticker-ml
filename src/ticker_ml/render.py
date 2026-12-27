@@ -23,25 +23,36 @@ def metrics_block(metrics: Metrics) -> str:
             f"skill={fmt_number(metrics.skill_score, 3)}",
             f"  naive RMSE={fmt_number(metrics.naive_rmse)}  "
             f"skill RMSE={fmt_number(metrics.skill_rmse, 3)}",
+            f"  naive sMAPE={fmt_number(metrics.naive_smape, 3)}%  "
+            f"skill sMAPE={fmt_number(metrics.skill_smape, 3)}",
             f"  direction={fmt_number(metrics.direction_accuracy * 100.0, 2)}%",
         ]
     )
 
 
 def comparison_table(rows: Sequence[tuple[str, Metrics]]) -> str:
-    """The Week 9 comparison table: model vs MAE/RMSE/MAPE/skill."""
+    """The Week 9 comparison table: model and naive baseline vs errors/skill."""
     if not rows:
         return "(no results)"
     header = (
         f"{'model':<8} {'MAE':>10} {'RMSE':>10} {'MAPE %':>9} "
-        f"{'sMAPE %':>9} {'skill':>7} {'dir %':>7}"
+        f"{'sMAPE %':>9} {'skill':>7} {'skillRMSE':>9} {'dir %':>7}"
     )
     lines = [header, "-" * len(header)]
+    baseline = rows[0][1]
+    lines.append(
+        f"{'naive':<8} {fmt_number(baseline.naive_mae):>10} "
+        f"{fmt_number(baseline.naive_rmse):>10} "
+        f"{fmt_number(baseline.naive_mape, 3):>9} "
+        f"{fmt_number(baseline.naive_smape, 3):>9} "
+        f"{fmt_number(0.0, 3):>7} {'   n/a':>9} {'   n/a':>7}"
+    )
     for name, metrics in rows:
         lines.append(
             f"{name:<8} {fmt_number(metrics.mae):>10} {fmt_number(metrics.rmse):>10} "
             f"{fmt_number(metrics.mape, 3):>9} {fmt_number(metrics.smape, 3):>9} "
             f"{fmt_number(metrics.skill_score, 3):>7} "
+            f"{fmt_number(metrics.skill_rmse, 3):>9} "
             f"{fmt_number(metrics.direction_accuracy * 100.0, 2):>7}"
         )
     return "\n".join(lines)

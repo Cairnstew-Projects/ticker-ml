@@ -9,7 +9,14 @@ Two files, both UTC-indexed and boring on purpose:
 ``<TICKER>_signals.jsonl``
     The canonical five-field ticker-news-signals record, one JSON object per
     line: ``ticker``, ``timestamp``, ``sentiment_score``, ``article_count``,
-    ``novelty_flag``.
+    ``novelty_flag``. Optional extended fields ``source_count``,
+    ``sentiment_std``, and ``scorer_std`` are preserved when present.
+
+Fetch also writes a small ``<file>.meta.json`` sidecar (for example
+``BTC_USD_1h_prices.meta.json``) recording ticker, timeframe, command,
+creation time, row counts, dropped rows, missing-cell shares, and coverage.
+Duplicate signal timestamps are preserved so :func:`align` can aggregate them
+into the UTC bucket.
 
 Keeping the seam at files (not imports) means neither sibling is a Python
 dependency: `tickerkit` and `ticker-news-signals` can be installed by Nix, pip,
@@ -30,7 +37,13 @@ from ..errors import DataContractError
 
 PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
 SIGNAL_FIELDS = ("ticker", "timestamp", "sentiment_score", "article_count", "novelty_flag")
-SIGNAL_COLUMNS = ("sentiment_score", "article_count", "novelty_flag")
+OPTIONAL_SIGNAL_FIELDS = ("source_count", "sentiment_std", "scorer_std")
+SIGNAL_COLUMNS = (
+    "sentiment_score",
+    "article_count",
+    "novelty_flag",
+    *OPTIONAL_SIGNAL_FIELDS,
+)
 
 TIMESTAMP_COLUMN = "timestamp"
 VOLATILITY_WINDOW = 24
@@ -131,7 +144,11 @@ def parse_signal_lines(lines: Iterable[str], *, source: str) -> list[dict[str, A
 
 
 def signals_from_records(records: list[dict[str, Any]], *, source: str) -> pd.DataFrame:
-    """Validate canonical signal records and build their UTC-indexed frame."""
+    """Validate canonical signal records and build their UTC-indexed frame.
+
+    Duplicate timestamps are kept rather than overwritten: :func:`align`
+    aggregates all vectors that fall in the same UTC bucket.
+    """
     if not records:
         raise DataContractError(f"{source}: contains no signal vectors")
     validated = [
@@ -142,11 +159,14 @@ def signals_from_records(records: list[dict[str, Any]], *, source: str) -> pd.Da
     frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="coerce")
     frame["article_count"] = pd.to_numeric(frame["article_count"], errors="coerce")
     frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
+    for column in OPTIONAL_SIGNAL_FIELDS:
+        if column in frame.columns:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
     frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=source)
     frame = frame.sort_index()
-    frame = frame[~frame.index.duplicated(keep="last")]
     tickers = sorted({str(ticker) for ticker in frame["ticker"]})
-    out = frame.loc[:, list(SIGNAL_COLUMNS)]
+    columns = list(SIGNAL_COLUMNS)
+    out = frame.loc[:, [column for column in columns if column in frame.columns]]
     out.attrs["ticker"] = tickers[0] if len(tickers) == 1 else None
     out.attrs["tickers"] = tickers
     return out
@@ -164,6 +184,11 @@ def load_signals(path: str | Path) -> pd.DataFrame:
         raise DataContractError(f"signals file not found: {path}")
     records = parse_signal_lines(path.read_text().splitlines(), source=str(path))
     return signals_from_records(records, source=str(path))
+
+
+def sidecar_path(path: str | Path) -> Path:
+    """The metadata sidecar written next to a canonical file."""
+    return Path(path).with_suffix(".meta.json")
 
 
 def write_signals(records: Iterable[dict[str, Any]], path: str | Path) -> Path:
@@ -292,11 +317,18 @@ def align(
         vectors.index = signal_index.tz_convert("UTC").floor(bucket)
         vectors.index.name = TIMESTAMP_COLUMN
         vectors["novelty_flag"] = vectors["novelty_flag"].astype(float)
-        grouped = vectors.groupby(level=0).agg(
-            sentiment_score=("sentiment_score", "mean"),
-            article_count=("article_count", "sum"),
-            novelty_flag=("novelty_flag", "max"),
-        )
+        aggregations: dict[str, Any] = {
+            "sentiment_score": ("sentiment_score", "mean"),
+            "article_count": ("article_count", "sum"),
+            "novelty_flag": ("novelty_flag", "max"),
+        }
+        for column in OPTIONAL_SIGNAL_FIELDS:
+            if column in vectors.columns:
+                if column == "source_count":
+                    aggregations[column] = (column, lambda values: values.sum(min_count=1))
+                else:
+                    aggregations[column] = (column, "mean")
+        grouped = vectors.groupby(level=0).agg(**aggregations)
 
         joined = bars.join(grouped, how="left")
         present = joined["sentiment_score"].notna()
@@ -331,6 +363,9 @@ def align(
         "novelty_flag",
         "signals_missing",
     ]
+    for column in OPTIONAL_SIGNAL_FIELDS:
+        if column in bars.columns:
+            ordered.append(column)
     for column in ordered:
         if column not in bars.columns:
             bars[column] = np.nan

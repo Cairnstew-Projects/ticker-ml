@@ -185,3 +185,31 @@ def test_scan_suite_cli_rejects_unknown_profile(
     )
     assert code == 1
     assert "unknown scan profile" in capsys.readouterr().err
+
+
+def test_suite_exposes_signal_coverage_per_ticker(tmp_path: Path) -> None:
+    from ticker_ml.sources import write_signals
+
+    data, as_of = _universe(tmp_path, bars=240)
+    frame = _frame(240)
+    records = [
+        {
+            "ticker": "AAA_USD",
+            "timestamp": stamp.isoformat().replace("+00:00", "Z"),
+            "sentiment_score": 0.2,
+            "article_count": 1,
+            "novelty_flag": False,
+        }
+        for stamp in frame.index
+    ]
+    write_signals(records, data / "AAA_USD_signals.jsonl")
+    out = tmp_path / "suite"
+    run_profile_suite(data_dir=data, out_dir=out, as_of=as_of, profiles=["balanced"])
+    payload = json.loads((out / "suite.json").read_text())
+    assert payload["signals_present"] == {"AAA_USD": True, "BBB_USD": False}
+    assert set(payload["news_coverage"]) == {"AAA_USD", "BBB_USD"}
+    assert payload["news_coverage"]["AAA_USD"] == pytest.approx(1.0)
+    assert payload["news_coverage"]["BBB_USD"] == pytest.approx(0.0)
+    entry = payload["profiles"][0]
+    assert entry["signals_present"] == {"AAA_USD": True, "BBB_USD": False}
+    assert set(entry["news_coverage"]) == {"AAA_USD", "BBB_USD"}

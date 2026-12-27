@@ -12,6 +12,7 @@ distribution across folds, not a single headline number.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
@@ -334,7 +335,7 @@ def walk_forward(
             )
 
     frozen = tuple(results)
-    return WalkForwardResult(
+    result = WalkForwardResult(
         wf_spec=wf_spec,
         window_spec=window_spec,
         config=config,
@@ -342,6 +343,8 @@ def walk_forward(
         summary=_summary(frozen, wf_spec, tuple(seeds)),
         out_dir=root,
     )
+    (root / "walkforward.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    return result
 
 
 def walkforward_table(result: WalkForwardResult) -> str:

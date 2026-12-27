@@ -42,6 +42,10 @@ def test_dense_training_writes_a_complete_run(tmp_path: Path) -> None:
     manifest = json.loads((result.run_dir / "run.json").read_text())
     assert manifest["config"]["model"] == "dense"
     assert manifest["train/val/test_samples"] == [len(data.train), len(data.val), len(data.test)]
+    assert manifest["versions"]["python"] != manifest["versions"]["torch"]
+    assert manifest["input"]["rows"] == len(data.frame)
+    assert manifest["input"]["start"] == data.frame.index.min().isoformat()
+    assert manifest["input"]["end"] == data.frame.index.max().isoformat()
 
 
 def test_training_is_deterministic_for_a_seed(tmp_path: Path) -> None:

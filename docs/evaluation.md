@@ -86,12 +86,10 @@ The model is now measured honestly; it still has no edge on 1h BTC close. Next
 experiments, in order:
 
 1. **Sentiment features with measured coverage.** Fetch historical signals and
-   join them; use the `signals_missing` flag and check coverage before drawing
-   conclusions. Blocked on usable historical coverage
-   ([ticker-news-signals#32](https://github.com/Cairnstew-Projects/ticker-news-signals/issues/32)).
+   join them; use the `signals_missing` flag, the fetch metadata sidecar, and
+   scanner coverage fields to measure sparsity before drawing conclusions.
 2. **Derivatives features.** Funding rate / open-interest history would add a
-   causal positioning signal; snapshot-only data cannot be used
-   ([tickerkit#25](https://github.com/Cairnstew-Projects/tickerkit/issues/25)).
+   causal positioning signal; snapshot-only data cannot be used.
 3. **Longer horizons or volatility targets.** One-hour close is close to a
    martingale; predicting 24h direction or realised volatility is a different
    question and should be evaluated with the same walk-forward harness.

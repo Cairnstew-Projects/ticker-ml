@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from itertools import pairwise
 from pathlib import Path
 
@@ -77,6 +78,8 @@ def test_walk_forward_scores_each_fold_and_summarises(
     payload = result.to_dict()
     assert payload["walk_forward"]["purge_bars"] == 6
     assert len(payload["results"]) == 4
+    saved = json.loads((result.out_dir / "walkforward.json").read_text())
+    assert saved["summary"] == payload["summary"]
 
 
 def test_walk_forward_requires_a_seed(price_frame: pd.DataFrame, tmp_path: Path) -> None:

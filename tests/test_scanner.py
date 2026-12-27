@@ -446,3 +446,33 @@ def test_compare_rejects_overflowing_score(tmp_path: Path) -> None:
     )
     with pytest.raises(TickerMLError, match="non-numeric score"):
         compare_scans(before, before)
+
+
+def test_scan_outputs_keep_as_of_quality_context_and_shortlist_context(tmp_path: Path) -> None:
+    data = _canonical(tmp_path / "data", "AAA_USD")
+    out = tmp_path / "scan"
+    as_of = "2026-01-05T00:00:00Z"
+    result = run_scan(
+        spec=ScanSpec(
+            profile="balanced",
+            lookback=48,
+            min_bars=48,
+            reference_bars=720,
+            shortlist=1,
+        ),
+        data_dir=data,
+        out_dir=out,
+        as_of=as_of,
+    )
+    assert result.as_of == as_of
+    payload = json.loads((out / "scan.json").read_text())
+    assert payload["as_of"] == as_of
+    assert payload["signals_present"]["AAA_USD"] is True
+    shortlist = json.loads((out / "shortlist.json").read_text())
+    assert shortlist["as_of"] == as_of
+    assert shortlist["profile"] == "balanced"
+    assert shortlist["timeframe"] == "1h"
+    assert shortlist["scores"]["AAA_USD"] == pytest.approx(result.ranks[0].score.total)
+    csv_text = (out / "ranking.csv").read_text()
+    for column in ("start", "end", "lookback_bars", "warnings", "signals"):
+        assert column in csv_text.splitlines()[0].split(",")

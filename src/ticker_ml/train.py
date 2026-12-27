@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import platform
 import random
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -323,17 +325,26 @@ def train(
         json.dumps({name: metric.to_dict() for name, metric in metrics.items()}, indent=2) + "\n"
     )
     (out / "history.json").write_text(json.dumps(history, indent=2) + "\n")
+    ordered_input = data.frame.sort_index()
+    index = pd.DatetimeIndex(ordered_input.index)
     manifest = {
         "created_at": datetime.now(UTC).isoformat(),
         "config": config.to_dict(),
         "spec": data.spec.to_dict(),
         "feature_names": list(data.feature_names),
+        "input": {
+            "rows": len(ordered_input),
+            "start": index.min().isoformat() if len(index) else None,
+            "end": index.max().isoformat() if len(index) else None,
+            "sha256": hashlib.sha256(ordered_input.to_csv().encode("utf-8")).hexdigest(),
+        },
         "train/val/test_samples": [len(data.train), len(data.val), len(data.test)],
         "best_epoch": best_epoch,
         "epochs_run": len(history["train_loss"]),
         "parameter_count": parameter_count(model),
         "versions": {
-            "python": torch.__version__,
+            "python": platform.python_version(),
+            "torch": torch.__version__,
             "numpy": np.__version__,
             "pandas": pd.__version__,
         },

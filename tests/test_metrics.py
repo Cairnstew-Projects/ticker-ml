@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from ticker_ml.metrics import Metrics, evaluate, mae, mape, rmse, smape
+from ticker_ml.render import comparison_table, metrics_block
 
 
 def test_basic_errors() -> None:
@@ -70,6 +71,31 @@ def test_from_dict_defaults_rmse_skill_to_nan_for_older_runs() -> None:
     legacy = evaluate([1.0, 2.0], [1.1, 1.9], [0.9, 2.1]).to_dict()
     del legacy["naive_rmse"]
     del legacy["skill_rmse"]
+    del legacy["naive_smape"]
+    del legacy["skill_smape"]
     loaded = Metrics.from_dict(legacy)
     assert math.isnan(loaded.naive_rmse)
     assert math.isnan(loaded.skill_rmse)
+    assert math.isnan(loaded.naive_smape)
+    assert math.isnan(loaded.skill_smape)
+
+
+def test_naive_smape_and_skill_are_reported() -> None:
+    truth = np.array([10.0, 20.0, 30.0])
+    naive = np.array([9.0, 19.0, 29.0])
+    pred = np.array([9.5, 19.5, 29.5])
+    metrics = evaluate(truth, pred, naive)
+    expected_naive = smape(truth, naive)
+    expected_model = smape(truth, pred)
+    assert metrics.naive_smape == pytest.approx(expected_naive)
+    assert metrics.skill_smape == pytest.approx(1.0 - expected_model / expected_naive)
+
+
+def test_render_includes_naive_baseline_in_both_tables() -> None:
+    metrics = evaluate([1.0, 2.0], [1.1, 1.9], [0.9, 2.1])
+    table = comparison_table([("dense", metrics)])
+    assert "naive" in table
+    assert "skillRMSE" in table
+    block = metrics_block(metrics)
+    assert "naive sMAPE=" in block
+    assert "skill sMAPE=" in block

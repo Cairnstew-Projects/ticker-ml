@@ -78,3 +78,39 @@ def test_check_scanner_fails_when_the_supplied_suite_artifact_is_missing(
     assert "OVERALL: FAIL" in result.stdout
     text = report.read_text()
     assert f"FAIL suite artifact directory not found: {missing}" in text
+
+
+def test_check_scanner_flags_a_suite_artifact_with_no_signals(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from ticker_ml.data.frames import save_prices
+    from ticker_ml.scanner import run_profile_suite
+
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(ROOT / "data" / "README.md", data / "README.md")
+    source = tmp_path / "source"
+    source.mkdir()
+    index = pd.date_range("2026-01-01", periods=240, freq="h", tz="UTC", name="timestamp")
+    close = pd.Series(range(240), index=index, dtype="float64") + 100.0
+    save_prices(
+        pd.DataFrame(
+            {"open": close, "high": close, "low": close, "close": close, "volume": 1.0},
+            index=index,
+        ),
+        source / "AAA_USD_1h_prices.csv",
+    )
+    suite_dir = tmp_path / "suite"
+    run_profile_suite(
+        data_dir=source,
+        out_dir=suite_dir,
+        profiles=["balanced"],
+        as_of=index[-1].isoformat(),
+    )
+    report = tmp_path / "preflight.md"
+    result = _run("--data-dir", str(data), "--suite-dir", str(suite_dir), "--out", str(report))
+    assert result.returncode == 0
+    assert "OVERALL: FAIL" in result.stdout
+    text = report.read_text()
+    assert "no scanned ticker has a signals file" in text
+    assert "signals=0/" in text

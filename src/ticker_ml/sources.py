@@ -12,15 +12,20 @@ import json
 import shutil
 import subprocess
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from .config import Config, normalize_timeframe
+from .config import Config, normalize_timeframe, slugify_ticker
 from .data.frames import (
+    OPTIONAL_SIGNAL_FIELDS,
+    PRICE_COLUMNS,
+    SIGNAL_COLUMNS,
     parse_signal_lines,
     save_prices,
+    sidecar_path,
     signals_from_records,
     write_signals,
 )
@@ -42,6 +47,10 @@ class FetchResult:
     frame: pd.DataFrame
     path: Path
     command: tuple[str, ...]
+
+    @property
+    def meta_path(self) -> Path:
+        return sidecar_path(self.path)
 
 
 def _resolve(kind: str, configured: str | None, hint: str) -> str:
@@ -82,6 +91,47 @@ def _run(command: list[str], timeout: float) -> str:
         detail = stderr[-2000:] or "(no stderr)"
         raise TickerMLError(f"{Path(command[0]).name} exited {completed.returncode}: {detail}")
     return completed.stdout
+
+
+def _missing_shares(frame: pd.DataFrame, columns: tuple[str, ...]) -> dict[str, float]:
+    count = len(frame)
+    shares: dict[str, float] = {}
+    for column in columns:
+        if count and column in frame.columns:
+            missing = frame[column].isna().to_numpy(dtype="float64")
+            shares[column] = float(missing.mean())
+        else:
+            shares[column] = 1.0
+    return shares
+
+
+def _write_sidecar(path: Path, payload: dict[str, Any]) -> Path:
+    meta_path = sidecar_path(path)
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return meta_path
+
+
+def _producer_coverage(payload: dict[str, Any], candles: list[dict[str, Any]]) -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    consensus = payload.get("consensus")
+    for container in (payload, consensus if isinstance(consensus, dict) else None):
+        if not isinstance(container, dict):
+            continue
+        for key in ("coverage", "quality", "metadata", "provenance", "source_coverage"):
+            if key in container and key not in found:
+                found[key] = container[key]
+    candle_fields = sorted(
+        {
+            str(key)
+            for candle in candles
+            for key in candle
+            if key not in {"timestamp", *PRICE_COLUMNS}
+        }
+    )
+    if candle_fields:
+        found["bar_fields"] = candle_fields
+    return found
 
 
 def _candle_list(value: Any, *, source: str, field: str) -> list[dict[str, Any]]:
@@ -171,14 +221,54 @@ def fetch_prices(
     if not isinstance(payload, dict):
         raise DataContractError("tickerkit returned JSON that is not an object")
 
-    frame = candles_to_frame(_ohlcv_candles(payload, source="tickerkit"))
+    candles = _ohlcv_candles(payload, source="tickerkit")
+    frame = candles_to_frame(candles)
     path = Path(out) if out is not None else config.prices_path(ticker, timeframe)
     save_prices(frame, path)
+    producer = _producer_coverage(payload, candles)
+    missing = _missing_shares(frame, PRICE_COLUMNS)
+    coverage = dict(producer)
+    coverage.setdefault(
+        "fields",
+        {column: 1.0 - share for column, share in missing.items()},
+    )
+    if not frame.empty:
+        coverage.setdefault("start", pd.Timestamp(str(frame.index.min())).isoformat())
+        coverage.setdefault("end", pd.Timestamp(str(frame.index.max())).isoformat())
+    _write_sidecar(
+        path,
+        {
+            "ticker": ticker,
+            "timeframe": timeframe,
+            "command": list(command),
+            "created_at": datetime.now(UTC).isoformat(),
+            "input_rows": len(candles),
+            "rows": len(frame),
+            "dropped_rows": max(len(candles) - len(frame), 0),
+            "missing_cells": missing,
+            "coverage": coverage,
+        },
+    )
     return FetchResult(frame=frame, path=path, command=tuple(command))
 
 
 def _signal_frame(records: list[dict[str, Any]]) -> pd.DataFrame:
     return signals_from_records(records, source="ticker-news-signals")
+
+
+def _validate_signal_tickers(records: list[dict[str, Any]], *, ticker: str) -> None:
+    expected = slugify_ticker(ticker)
+    for position, record in enumerate(records, start=1):
+        value = record.get("ticker")
+        try:
+            matches = isinstance(value, str) and slugify_ticker(value) == expected
+        except ValueError:
+            matches = False
+        if not matches:
+            raise DataContractError(
+                f"ticker-news-signals record {position}: ticker {value!r} "
+                f"does not match requested ticker {ticker!r}"
+            )
 
 
 def fetch_signals(
@@ -193,9 +283,10 @@ def fetch_signals(
     """Run ``ticker-news-signals history`` and write canonical JSONL.
 
     Historical reconstruction uses the Wayback archive, so a sparse window is
-    normal; the file is still the five-field contract. For live hourly vectors
-    use ``ticker-news-signals pull --append`` from a timer and point
-    ``--signals`` at the same file.
+    normal; the required fields are the five-field contract, with optional
+    extended fields preserved when emitted. For live hourly vectors use
+    ``ticker-news-signals pull --append`` from a timer and point ``--signals``
+    at the same file.
     """
     config = config or Config.from_env()
     binary = resolve_news_signals(config)
@@ -210,6 +301,7 @@ def fetch_signals(
         end,
         "--granularity",
         granularity,
+        "--extended",
     ]
     stdout = _run(command, config.timeout_seconds)
     records = parse_signal_lines(stdout.splitlines(), source="ticker-news-signals")
@@ -219,9 +311,41 @@ def fetch_signals(
             "the Wayback archive may be sparse — widen the window or use a live pull"
         )
     frame = _signal_frame(records)
+    _validate_signal_tickers(records, ticker=ticker)
 
     path = Path(out) if out is not None else config.signals_path(ticker)
     write_signals(records, path)
+    signal_columns = tuple(
+        column
+        for column in SIGNAL_COLUMNS
+        if column in frame.columns or column in OPTIONAL_SIGNAL_FIELDS
+    )
+    missing = _missing_shares(frame, signal_columns)
+    coverage = {
+        "records": len(frame),
+        "extended_fields": {
+            field: (field in frame.columns and bool(frame[field].notna().any()))
+            for field in OPTIONAL_SIGNAL_FIELDS
+        },
+    }
+    if not frame.empty:
+        coverage["start"] = pd.Timestamp(str(frame.index.min())).isoformat()
+        coverage["end"] = pd.Timestamp(str(frame.index.max())).isoformat()
+    _write_sidecar(
+        path,
+        {
+            "ticker": ticker,
+            "timeframe": granularity,
+            "granularity": granularity,
+            "command": list(command),
+            "created_at": datetime.now(UTC).isoformat(),
+            "input_rows": len(records),
+            "rows": len(frame),
+            "dropped_rows": max(len(records) - len(frame), 0),
+            "missing_cells": missing,
+            "coverage": coverage,
+        },
+    )
     return FetchResult(frame=frame, path=path, command=tuple(command))
 
 
