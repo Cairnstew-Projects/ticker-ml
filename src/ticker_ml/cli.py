@@ -407,7 +407,7 @@ def cmd_show(args: argparse.Namespace) -> int:
                 raise TickerMLError(f"{metrics_path}: {split} metrics must be an object")
             try:
                 metrics = Metrics.from_dict(entry)
-            except (KeyError, TypeError, ValueError) as exc:
+            except (KeyError, OverflowError, TypeError, ValueError) as exc:
                 raise TickerMLError(f"{metrics_path}: invalid {split} metrics ({exc})") from exc
             print(f"\n{split}:")
             print(metrics_block(metrics))
