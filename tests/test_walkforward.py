@@ -4,6 +4,7 @@ import json
 from itertools import pairwise
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -74,9 +75,16 @@ def test_walk_forward_scores_each_fold_and_summarises(
         assert row.test_start > row.train_end
         assert row.metrics.n > 0
         assert (row.run_dir / "metrics.json").is_file()
-    assert "median skill=" in walkforward_table(result)
+    skill_rmse = [row.metrics.skill_rmse for row in result.results]
+    expected_skill_rmse = float(np.median([value for value in skill_rmse if np.isfinite(value)]))
+    assert result.summary.median_skill_rmse == pytest.approx(expected_skill_rmse)
+    table = walkforward_table(result)
+    assert "median skill=" in table
+    assert "median skillRMSE=" in table
+    assert "skillRMSE" in table
     payload = result.to_dict()
     assert payload["walk_forward"]["purge_bars"] == 6
+    assert payload["summary"]["median_skill_rmse"] == result.summary.median_skill_rmse
     assert len(payload["results"]) == 4
     saved = json.loads((result.out_dir / "walkforward.json").read_text())
     assert saved["summary"] == payload["summary"]
