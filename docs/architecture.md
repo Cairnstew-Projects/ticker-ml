@@ -36,18 +36,23 @@ causal trailing `close_return` and `close_volatility` plus `signals_missing`.
 ## 3. Windows (`data/windows.py`)
 
 `WindowSpec` states the task: `window` steps in, `horizon` steps ahead, target,
-features, split fractions, and `target_mode` (`"delta"` by default, or legacy
-`"level"`). `build_windows` slices the frame contiguously and runs the sliding
-window **inside each slice**. `Split` carries `X`, `y`, `last_observed` (the
-naive forecast), and the target timestamps. `make_split` builds one split from
-one contiguous slice and is shared with walk-forward evaluation.
+features, split fractions, and `target_mode` (`"delta"` by default, `"level"`,
+or `"log"`). The target column need not be part of the input features; the
+target series is read independently so stationary feature sets can forecast a
+drifting level without feeding the raw level back in. `build_windows` slices the
+frame contiguously and runs the sliding window **inside each slice**. `Split`
+carries `X`, `y`, `last_observed` (the naive forecast), and the target
+timestamps. `make_split` builds one split from one contiguous slice and is shared
+with walk-forward evaluation.
 
 ## 4. Scaling (`data/scale.py`, `data/targets.py`)
 
 `Normalizer.fit(train.X, train.y)` stores per-feature mean/std and target
 mean/std. In delta mode the target passed to `fit` is `y - last_observed`, and
-`targets.predictions_to_price` adds `last_observed` back after `inverse_y`.
-Nothing from validation or test enters the transform.
+`targets.predictions_to_price` adds `last_observed` back after `inverse_y`. In
+log mode the model fits `log(y / last_observed)` and reconstructions multiply
+`last_observed` by `exp(output)`; both target and anchor must be strictly
+positive. Nothing from validation or test enters the transform.
 
 ## 5. Models (`models/`)
 
@@ -71,6 +76,22 @@ the normaliser per fold on that fold's training slice only, retrains per seed,
 and reports the fold distribution (median/mean/range skill, beat rate,
 direction). `fold_bounds` is pure and testable; `walkforward_table` owns the
 text output.
+
+Each run's test predictions are also scored by `metrics.move_regime_skill`
+(skill on small vs large actual moves, split at the realised-move median) and
+the summary reports a deterministic percentile bootstrap CI of the mean skill
+across fold/seed runs. The CI is a noise check over a small run count, not a
+formal significance test; the move-size split is descriptive (realised moves
+classify, never feed, the model).
+
+`baselines.py` fits four reference rules on each fold's training split only:
+drift (persistence plus the mean training change), historical mean, AR(1) on
+the last observed value, and a ridge regression on the last bar's causal input
+features (a HAR-style linear comparator for volatility targets). Their test
+forecasts are scored with `metrics.skill_vs_naive`, and the summary reports
+median baseline skill plus the fraction of runs where the model beats AR(1) and
+the linear baseline, so a model must be compared with trivial statistical rules,
+not only persistence.
 
 ## 8. Presentation
 

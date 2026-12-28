@@ -68,11 +68,15 @@ timestamp:
 | Column | Definition |
 |---|---|
 | `close_return` | simple return from the previous bar (0 on the first bar) |
+| `close_log_return` | log return from the previous bar (0 on the first bar) |
 | `close_volatility` | trailing 24-bar population std of `close_return` |
+| `close_volatility_168` | trailing 168-bar population std of `close_return` |
+| `close_ewma_volatility` | sqrt of EWMA(alpha=0.06) of squared `close_return` |
 | `close_momentum_24` | trailing 24-bar return `close / close[-24] - 1` |
 | `volume_zscore_24` | trailing 24-bar volume z-score (0 when volume is missing) |
 | `bar_range` | `(high - low) / close` (0 when high/low are missing) |
 | `hour_sin`, `hour_cos` | UTC hour of day as a unit-circle pair |
+| `day_sin`, `day_cos` | UTC day of week as a unit-circle pair |
 
 Missing inputs become neutral zero rather than NaN. These columns are available
 to `--features` without changing the canonical prices CSV.

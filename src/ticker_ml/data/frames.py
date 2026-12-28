@@ -48,6 +48,8 @@ SIGNAL_COLUMNS = (
 
 TIMESTAMP_COLUMN = "timestamp"
 VOLATILITY_WINDOW = 24
+VOLATILITY_LONG_WINDOW = 168
+EWMA_ALPHA = 0.06
 MOMENTUM_WINDOW = 24
 VOLUME_WINDOW = 24
 
@@ -300,13 +302,16 @@ def align(
     ``close_volatility`` is the population standard deviation of the trailing
     ``VOLATILITY_WINDOW`` simple returns (including the current bar), also
     causal and filled with zero before enough returns exist.
+    ``close_volatility_168`` is the same over the trailing weekly window, and
+    ``close_ewma_volatility`` is the square root of an EWMA of squared returns
+    (alpha 0.94-equivalent decay, adjust=False, causal).
 
     Additional causal price features are derived from the same trailing bars:
-    ``close_momentum_24`` (24-bar return), ``volume_zscore_24`` (trailing
-    volume z-score, zero when volume is missing), ``bar_range``
-    (``(high - low) / close``, zero when OHLC is absent), and cyclic
-    ``hour_sin`` / ``hour_cos``. Every feature at time ``t`` uses only bars at
-    or before ``t``.
+    ``close_log_return`` (log return from the previous bar), ``close_momentum_24``
+    (24-bar return), ``volume_zscore_24`` (trailing volume z-score, zero when
+    volume is missing), ``bar_range`` (``(high - low) / close``, zero when OHLC
+    is absent), and cyclic ``hour_sin`` / ``hour_cos`` plus ``day_sin`` /
+    ``day_cos``. Every feature at time ``t`` uses only bars at or before ``t``.
     """
     if "close" not in prices.columns:
         raise DataContractError("prices frame has no 'close' column")
@@ -330,12 +335,25 @@ def align(
 
     bars["close_return"] = bars["close"].pct_change().replace([np.inf, -np.inf], np.nan)
     bars["close_return"] = bars["close_return"].fillna(0.0)
+    log_ratio = bars["close"] / bars["close"].shift(1)
+    bars["close_log_return"] = (
+        np.log(log_ratio.where(log_ratio > 0.0)).replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    )
     bars["close_volatility"] = (
         bars["close_return"]
         .rolling(window=VOLATILITY_WINDOW, min_periods=VOLATILITY_WINDOW)
         .std(ddof=0)
         .fillna(0.0)
     )
+    bars["close_volatility_168"] = (
+        bars["close_return"]
+        .rolling(window=VOLATILITY_LONG_WINDOW, min_periods=VOLATILITY_LONG_WINDOW)
+        .std(ddof=0)
+        .fillna(0.0)
+    )
+    bars["close_ewma_volatility"] = np.sqrt(
+        (bars["close_return"] ** 2).ewm(alpha=EWMA_ALPHA, adjust=False, min_periods=1).mean()
+    ).fillna(0.0)
     bars["close_momentum_24"] = (
         bars["close"].pct_change(MOMENTUM_WINDOW).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     )
@@ -357,6 +375,9 @@ def align(
     hours = bars.index.hour.to_numpy(dtype=np.float64)
     bars["hour_sin"] = np.sin(2.0 * np.pi * hours / 24.0)
     bars["hour_cos"] = np.cos(2.0 * np.pi * hours / 24.0)
+    weekdays = bars.index.dayofweek.to_numpy(dtype=np.float64)
+    bars["day_sin"] = np.sin(2.0 * np.pi * weekdays / 7.0)
+    bars["day_cos"] = np.cos(2.0 * np.pi * weekdays / 7.0)
     bars["signals_missing"] = 1.0
 
     if signals is not None and not signals.empty:
@@ -402,12 +423,17 @@ def align(
         "close",
         "volume",
         "close_return",
+        "close_log_return",
         "close_volatility",
+        "close_volatility_168",
+        "close_ewma_volatility",
         "close_momentum_24",
         "volume_zscore_24",
         "bar_range",
         "hour_sin",
         "hour_cos",
+        "day_sin",
+        "day_cos",
         "sentiment_score",
         "article_count",
         "novelty_flag",
