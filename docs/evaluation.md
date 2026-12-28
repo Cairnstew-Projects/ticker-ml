@@ -19,8 +19,9 @@ chronological split with contiguous test folds:
 - The `Normalizer` is fitted on that fold's training slice only.
 - The model is retrained from scratch per fold and per seed.
 - Results report the fold distribution: median/mean/min/max/std MAE skill,
-  median RMSE skill, the fraction of folds beating naive, and direction
-  accuracy. A single headline number is not reported.
+  RMSE skill, and sMAPE skill, the naive RMSE/sMAPE aggregates, the fraction of
+  folds beating naive on each error, and direction accuracy. A single headline
+  number is not reported.
 
 ## Target framing
 

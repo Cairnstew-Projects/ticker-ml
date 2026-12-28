@@ -34,6 +34,9 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
         "news",
         "quality",
         "bars",
+        "expected_bars",
+        "bar_coverage",
+        "max_gap_bars",
         "last_close",
         "median_dollar_volume",
         "realized_vol_pct",
@@ -41,8 +44,10 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
         "autocorrelation",
         "max_drawdown_pct",
         "news_coverage",
+        "news_breadth",
         "sentiment_mean",
         "sentiment_intensity",
+        "sentiment_disagreement",
         "ohlc_completeness",
         "stability_windows",
         "score_mean",
@@ -75,6 +80,9 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
                     "news": f"{rank.score.news:.3f}",
                     "quality": f"{rank.score.quality:.3f}",
                     "bars": features.bars,
+                    "expected_bars": features.expected_bars,
+                    "bar_coverage": _csv_number(features.bar_coverage),
+                    "max_gap_bars": features.max_gap_bars,
                     "last_close": _csv_number(features.last_close),
                     "median_dollar_volume": _csv_number(features.median_dollar_volume),
                     "realized_vol_pct": _csv_number(features.realized_vol_pct),
@@ -82,8 +90,10 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
                     "autocorrelation": _csv_number(features.autocorrelation),
                     "max_drawdown_pct": _csv_number(features.max_drawdown_pct),
                     "news_coverage": _csv_number(features.news_coverage),
+                    "news_breadth": _csv_number(features.news_breadth),
                     "sentiment_mean": _csv_number(features.sentiment_mean),
                     "sentiment_intensity": _csv_number(features.sentiment_intensity),
+                    "sentiment_disagreement": _csv_number(features.sentiment_disagreement),
                     "ohlc_completeness": _csv_number(features.ohlc_completeness),
                     "stability_windows": stability.windows if stability is not None else "",
                     "score_mean": (_csv_number(stability.mean) if stability is not None else ""),
@@ -102,8 +112,12 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
 def write_scan_outputs(run_dir: Path, result: ScanResult) -> None:
     """Write ``scan.json``, shortlist files, and ``ranking.csv``."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "scan.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-    (run_dir / "shortlist.json").write_text(json.dumps(result.shortlist.to_dict(), indent=2) + "\n")
+    (run_dir / "scan.json").write_text(
+        json.dumps(result.to_dict(), indent=2, allow_nan=False) + "\n"
+    )
+    (run_dir / "shortlist.json").write_text(
+        json.dumps(result.shortlist.to_dict(), indent=2, allow_nan=False) + "\n"
+    )
     (run_dir / "shortlist.txt").write_text(
         "".join(f"{label}\n" for label in result.shortlist.labels)
     )

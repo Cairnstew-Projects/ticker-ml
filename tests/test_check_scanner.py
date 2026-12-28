@@ -117,6 +117,57 @@ def test_check_scanner_flags_a_suite_artifact_with_no_signals(tmp_path: Path) ->
     assert "signals=0/" in text
 
 
+def test_check_scanner_reports_partial_ineligible_reasons(tmp_path: Path) -> None:
+    import pandas as pd
+
+    from ticker_ml.data.frames import save_prices
+    from ticker_ml.scanner import run_profile_suite
+
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(ROOT / "data" / "README.md", data / "README.md")
+    source = tmp_path / "source"
+    source.mkdir()
+    index = pd.date_range("2026-01-01", periods=240, freq="h", tz="UTC", name="timestamp")
+    close = pd.Series(range(240), index=index, dtype="float64") + 100.0
+    for label, rows in (("AAA_USD", 240), ("BBB_USD", 50)):
+        use = index[:rows]
+        price = close.iloc[:rows]
+        save_prices(
+            pd.DataFrame(
+                {"open": price, "high": price, "low": price, "close": price, "volume": 1.0},
+                index=use,
+            ),
+            source / f"{label}_1h_prices.csv",
+        )
+    signals = [
+        {
+            "ticker": "AAA_USD",
+            "timestamp": stamp.isoformat().replace("+00:00", "Z"),
+            "sentiment_score": 0.2,
+            "article_count": 1,
+            "novelty_flag": False,
+        }
+        for stamp in index
+    ]
+    from ticker_ml.data.frames import write_signals
+
+    write_signals(signals, source / "AAA_USD_signals.jsonl")
+    suite_dir = tmp_path / "suite"
+    run_profile_suite(
+        data_dir=source,
+        out_dir=suite_dir,
+        profiles=["balanced"],
+        as_of=index[-1].isoformat(),
+    )
+    report = tmp_path / "preflight.md"
+    result = _run("--data-dir", str(data), "--suite-dir", str(suite_dir), "--out", str(report))
+    assert result.returncode == 0
+    text = report.read_text()
+    assert "BBB_USD" in text
+    assert "only 50 bars (need 200)" in text
+
+
 def test_check_scanner_rejects_non_object_suite_artifact(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()

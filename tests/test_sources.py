@@ -264,6 +264,45 @@ def test_fetch_prices_sidecar_missing_volume_when_column_absent(
     assert metadata["missing_cells"]["volume"] == pytest.approx(1.0)
 
 
+def test_fetch_prices_sidecar_records_drop_reasons_and_fallback_source(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = {
+        "series": [
+            {
+                "kind": "close",
+                "candles": [
+                    {"timestamp": "2026-01-01T00:00:00Z", "close": 1.0},
+                    {"timestamp": "2026-01-01T00:00:00Z", "close": 2.0},
+                    {"timestamp": "2026-01-01T01:00:00Z"},
+                    {"timestamp": "not-a-timestamp", "close": 3.0},
+                ],
+            }
+        ]
+    }
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: json.dumps(payload))
+    monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
+    config = Config(data_dir=tmp_path)
+    result = fetch_prices("BTC/USD", timeframe="1h", config=config)
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    assert metadata["input_rows"] == 4
+    assert metadata["rows"] == 1
+    assert metadata["dropped_rows"] == 3
+    assert metadata["duplicate_rows"] == 1
+    assert metadata["invalid_timestamp_rows"] == 1
+    assert metadata["invalid_close_rows"] == 1
+    assert metadata["candle_source"] == "series[0]"
+    assert metadata["candle_series_kind"] == "close"
+    for key in (
+        "duplicate_rows",
+        "invalid_timestamp_rows",
+        "invalid_close_rows",
+        "candle_source",
+        "candle_series_kind",
+    ):
+        assert metadata["coverage"][key] == metadata[key]
+
+
 def test_extended_signals_survive_align() -> None:
     import pandas as pd
 

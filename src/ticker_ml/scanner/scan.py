@@ -25,7 +25,7 @@ from .features import TickerFeatures, compute_features
 from .profiles import SCAN_PROFILES, profile_for
 from .render import scan_table
 from .score import ScoreComponents, ScoreStability, ScoreWeights, score_features
-from .validation import validate_scan_bounds
+from .validation import finite_or_none, validate_scan_bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +185,9 @@ class ScanResult:
             "scanned": len(self.ranks),
             "eligible": len(self.eligible),
             "signals_present": {rank.label: rank.signals is not None for rank in self.ranks},
-            "news_coverage": {rank.label: rank.features.news_coverage for rank in self.ranks},
+            "news_coverage": {
+                rank.label: finite_or_none(rank.features.news_coverage) for rank in self.ranks
+            },
             "ranking": [rank.to_dict() for rank in self.ranks],
             "shortlist": self.shortlist.to_dict(),
             "errors": [error.to_dict() for error in self.errors],

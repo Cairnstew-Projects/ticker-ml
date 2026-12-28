@@ -142,20 +142,25 @@ def _candle_list(value: Any, *, source: str, field: str) -> list[dict[str, Any]]
     return value
 
 
-def _ohlcv_candles(payload: dict[str, Any], *, source: str) -> list[dict[str, Any]]:
+def _ohlcv_candles(
+    payload: dict[str, Any], *, source: str
+) -> tuple[list[dict[str, Any]], dict[str, str | None]]:
     consensus = payload.get("consensus")
     if consensus is not None:
         if not isinstance(consensus, dict):
             raise DataContractError(f"{source}: history JSON 'consensus' must be an object")
         candles = _candle_list(consensus.get("candles"), source=source, field="consensus.candles")
         if candles:
-            return list(candles)
+            return list(candles), {
+                "candle_source": "consensus",
+                "candle_series_kind": "ohlcv",
+            }
     series_items = payload.get("series")
     if series_items is None:
         series_items = []
     if not isinstance(series_items, list):
         raise DataContractError(f"{source}: history JSON 'series' must be a list")
-    fallback: list[dict[str, Any]] | None = None
+    fallback: tuple[list[dict[str, Any]], dict[str, str | None]] | None = None
     for position, series in enumerate(series_items):
         if not isinstance(series, dict):
             raise DataContractError(f"{source}: history JSON series[{position}] must be an object")
@@ -164,17 +169,23 @@ def _ohlcv_candles(payload: dict[str, Any], *, source: str) -> list[dict[str, An
         )
         if not candles:
             continue
-        if series.get("kind") == "ohlcv":
-            return list(candles)
+        raw_kind = series.get("kind")
+        selected = {
+            "candle_source": f"series[{position}]",
+            "candle_series_kind": str(raw_kind) if raw_kind is not None else None,
+        }
+        if raw_kind == "ohlcv":
+            return list(candles), selected
         if fallback is None:
-            fallback = list(candles)
+            fallback = (list(candles), selected)
     if fallback is not None:
         return fallback
     raise DataContractError(f"{source}: history JSON contains no candles")
 
 
-def candles_to_frame(candles: list[dict[str, Any]]) -> pd.DataFrame:
-    """Convert tickerkit consensus candles into the canonical price frame."""
+def _candles_to_frame(
+    candles: list[dict[str, Any]],
+) -> tuple[pd.DataFrame, dict[str, int]]:
     frame = pd.DataFrame.from_records(candles)
     if "timestamp" not in frame.columns or "close" not in frame.columns:
         raise DataContractError("history candles are missing 'timestamp' or 'close'")
@@ -183,15 +194,31 @@ def candles_to_frame(candles: list[dict[str, Any]]) -> pd.DataFrame:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
         else:
             frame[column] = float("nan")
-    frame["timestamp"] = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
-    frame = frame.loc[frame["timestamp"].notna() & frame["close"].notna()]
+    timestamps = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
+    invalid_timestamps = int(timestamps.isna().sum())
+    valid_timestamps = timestamps.notna()
+    invalid_closes = int((valid_timestamps & frame["close"].isna()).sum())
+    frame = frame.loc[valid_timestamps & frame["close"].notna()].copy()
+    frame["timestamp"] = timestamps.loc[frame.index]
     frame = frame.sort_values("timestamp", kind="stable")
+    duplicates = int(frame["timestamp"].duplicated(keep="last").sum())
     frame = frame.drop_duplicates("timestamp", keep="last")
     frame = frame.set_index("timestamp")
     frame.index.name = "timestamp"
+    breakdown = {
+        "duplicate_rows": duplicates,
+        "invalid_timestamp_rows": invalid_timestamps,
+        "invalid_close_rows": invalid_closes,
+    }
     if frame.empty:
         raise DataContractError("history candles contained no usable rows")
-    return frame.loc[:, ["open", "high", "low", "close", "volume"]]
+    return frame.loc[:, ["open", "high", "low", "close", "volume"]], breakdown
+
+
+def candles_to_frame(candles: list[dict[str, Any]]) -> pd.DataFrame:
+    """Convert tickerkit consensus candles into the canonical price frame."""
+    frame, _ = _candles_to_frame(candles)
+    return frame
 
 
 def fetch_prices(
@@ -221,13 +248,15 @@ def fetch_prices(
     if not isinstance(payload, dict):
         raise DataContractError("tickerkit returned JSON that is not an object")
 
-    candles = _ohlcv_candles(payload, source="tickerkit")
-    frame = candles_to_frame(candles)
+    candles, selected = _ohlcv_candles(payload, source="tickerkit")
+    frame, breakdown = _candles_to_frame(candles)
     path = Path(out) if out is not None else config.prices_path(ticker, timeframe)
     save_prices(frame, path)
     producer = _producer_coverage(payload, candles)
     missing = _missing_shares(frame, PRICE_COLUMNS)
     coverage = dict(producer)
+    coverage.update(selected)
+    coverage.update(breakdown)
     coverage.setdefault(
         "fields",
         {column: 1.0 - share for column, share in missing.items()},
@@ -245,6 +274,8 @@ def fetch_prices(
             "input_rows": len(candles),
             "rows": len(frame),
             "dropped_rows": max(len(candles) - len(frame), 0),
+            **breakdown,
+            **selected,
             "missing_cells": missing,
             "coverage": coverage,
         },

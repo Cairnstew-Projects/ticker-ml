@@ -172,6 +172,9 @@ def suite_table(suite: ScannerSuiteResult) -> str:
             f"{len(result.ranks):>7} {len(result.eligible):>8} {top_label:<13} {top_score:>5} "
             f"{len(result.shortlist.labels):>5} {len(result.errors):>6}"
         )
+        for rank in result.ranks:
+            if not rank.eligible:
+                lines.append(f"  skip {rank.label}: {'; '.join(rank.reasons)}")
     lines.append("")
     lines.append(
         f"profiles: {len(suite.profiles)}  failed: {len(suite.failed)}  run: {suite.out_dir}"

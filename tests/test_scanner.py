@@ -106,6 +106,101 @@ def test_missing_volume_scores_zero_liquidity_and_warns() -> None:
     assert any("volume unavailable" in warning for warning in features.warnings)
 
 
+def test_features_report_extended_news_and_bar_coverage() -> None:
+    prices = _prices(bars=100)
+    signals = pd.DataFrame(
+        {
+            "sentiment_score": [0.2] * 100,
+            "article_count": [1] * 100,
+            "novelty_flag": [False] * 100,
+            "source_count": [4] * 100,
+            "sentiment_std": [0.15] * 100,
+        },
+        index=prices.index,
+    )
+    complete = compute_features(align(prices, signals), label="TEST", lookback=100)
+    assert complete.news_breadth == pytest.approx(4.0)
+    assert complete.sentiment_disagreement == pytest.approx(0.15)
+    assert complete.expected_bars == 100
+    assert complete.bar_coverage == pytest.approx(1.0)
+    assert complete.max_gap_bars == 1
+    assert not any("bar gaps" in warning for warning in complete.warnings)
+
+    sparse_prices = prices.drop(prices.index[10:15])
+    sparse = compute_features(align(sparse_prices, None), label="TEST", lookback=100)
+    assert sparse.expected_bars == 100
+    assert sparse.bar_coverage == pytest.approx(0.95)
+    assert sparse.max_gap_bars == 6
+    assert any("bar gaps" in warning for warning in sparse.warnings)
+
+    five_field = compute_features(align(prices, None), label="TEST", lookback=100)
+    assert np.isnan(five_field.news_breadth)
+    assert np.isnan(five_field.sentiment_disagreement)
+
+
+def test_extended_news_and_gap_fields_reach_scan_outputs(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    prices = _prices(bars=240, volume=50_000_000.0)
+    save_prices(prices, data / "AAA_USD_1h_prices.csv")
+    records = [
+        {
+            "ticker": "AAA_USD",
+            "timestamp": stamp.isoformat().replace("+00:00", "Z"),
+            "sentiment_score": 0.3,
+            "article_count": 2,
+            "novelty_flag": False,
+            "source_count": 3,
+            "sentiment_std": 0.2,
+        }
+        for stamp in prices.index
+    ]
+    write_signals(records, data / "AAA_USD_signals.jsonl")
+    out = tmp_path / "scan"
+    run_scan(
+        spec=ScanSpec(lookback=100, min_bars=200),
+        data_dir=data,
+        out_dir=out,
+    )
+    payload = json.loads((out / "scan.json").read_text())
+    features = payload["ranking"][0]["features"]
+    assert features["news_breadth"] == pytest.approx(3.0)
+    assert features["sentiment_disagreement"] == pytest.approx(0.2)
+    assert features["expected_bars"] == 100
+    assert features["bar_coverage"] == pytest.approx(1.0)
+    assert features["max_gap_bars"] == 1
+    header = (out / "ranking.csv").read_text().splitlines()[0].split(",")
+    for column in (
+        "news_breadth",
+        "sentiment_disagreement",
+        "expected_bars",
+        "bar_coverage",
+        "max_gap_bars",
+    ):
+        assert column in header
+
+
+def test_scan_json_omits_non_finite_numbers_without_signals(tmp_path: Path) -> None:
+    data = _canonical(tmp_path / "data", "AAA_USD", signals=False)
+    out = tmp_path / "scan"
+    run_scan(
+        spec=ScanSpec(lookback=48, min_bars=48),
+        data_dir=data,
+        out_dir=out,
+    )
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard JSON constant: {value}")
+
+    payload = json.loads(
+        (out / "scan.json").read_text(),
+        parse_constant=reject_constant,
+    )
+    features = payload["ranking"][0]["features"]
+    assert features["news_breadth"] is None
+    assert features["sentiment_disagreement"] is None
+
+
 def test_news_coverage_tracks_signal_density() -> None:
     prices = _prices(bars=100)
     dense = align(

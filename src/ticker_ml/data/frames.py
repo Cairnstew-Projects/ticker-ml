@@ -26,6 +26,7 @@ or run through `nix run` without changing this project.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -117,6 +118,25 @@ def save_prices(frame: pd.DataFrame, path: str | Path) -> Path:
     return path
 
 
+def _signal_number(
+    value: Any,
+    *,
+    field: str,
+    location: str,
+    minimum: float | None = None,
+    maximum: float | None = None,
+) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DataContractError(f"{location}: {field} must be a finite number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise DataContractError(f"{location}: {field} must be a finite number")
+    if minimum is not None and number < minimum:
+        raise DataContractError(f"{location}: {field} must be at least {minimum:g}; got {number:g}")
+    if maximum is not None and number > maximum:
+        raise DataContractError(f"{location}: {field} must be at most {maximum:g}; got {number:g}")
+
+
 def validate_signal_record(record: Any, *, location: str) -> dict[str, Any]:
     """Validate one canonical signal record before it crosses the file seam."""
     if not isinstance(record, dict):
@@ -124,6 +144,32 @@ def validate_signal_record(record: Any, *, location: str) -> dict[str, Any]:
     missing = [field for field in SIGNAL_FIELDS if field not in record]
     if missing:
         raise DataContractError(f"{location}: missing field(s) {missing}")
+    ticker = record["ticker"]
+    if not isinstance(ticker, str) or not ticker.strip():
+        raise DataContractError(f"{location}: ticker must be a non-empty string")
+    timestamp = record["timestamp"]
+    if not isinstance(timestamp, str) or not timestamp.strip():
+        raise DataContractError(f"{location}: timestamp must be a parseable ISO-8601 string")
+    if bool(pd.isna(pd.to_datetime(timestamp, utc=True, errors="coerce"))):
+        raise DataContractError(f"{location}: timestamp must be a parseable ISO-8601 string")
+    _signal_number(
+        record["sentiment_score"],
+        field="sentiment_score",
+        location=location,
+        minimum=-1.0,
+        maximum=1.0,
+    )
+    _signal_number(
+        record["article_count"],
+        field="article_count",
+        location=location,
+        minimum=0.0,
+    )
+    if not isinstance(record["novelty_flag"], bool):
+        raise DataContractError(f"{location}: novelty_flag must be a boolean")
+    for field in OPTIONAL_SIGNAL_FIELDS:
+        if field in record and record[field] is not None:
+            _signal_number(record[field], field=field, location=location, minimum=0.0)
     return record
 
 
@@ -156,12 +202,12 @@ def signals_from_records(records: list[dict[str, Any]], *, source: str) -> pd.Da
         for position, record in enumerate(records, start=1)
     ]
     frame = pd.DataFrame.from_records(validated)
-    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="coerce")
-    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="coerce")
+    frame["sentiment_score"] = pd.to_numeric(frame["sentiment_score"], errors="raise")
+    frame["article_count"] = pd.to_numeric(frame["article_count"], errors="raise")
     frame["novelty_flag"] = frame["novelty_flag"].astype(bool)
     for column in OPTIONAL_SIGNAL_FIELDS:
         if column in frame.columns:
-            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            frame[column] = pd.to_numeric(frame[column], errors="raise")
     frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=source)
     frame = frame.sort_index()
     tickers = sorted({str(ticker) for ticker in frame["ticker"]})

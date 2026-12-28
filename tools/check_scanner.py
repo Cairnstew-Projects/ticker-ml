@@ -368,27 +368,17 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
             f"top={top_text}, signals={signal_count}/{len(ranking)}, "
             f"errors={error_count}"
         )
-        skipped = [
-            rank.get("label")
-            for rank in ranking
-            if isinstance(rank, dict) and not rank.get("eligible")
-        ]
-        if skipped and len(skipped) == len(ranking):
-            reasons = sorted(
-                {
-                    reason.split("(")[0].strip()
-                    for rank in ranking
-                    if isinstance(rank, dict)
-                    for reason in (
-                        rank.get("reasons") if isinstance(rank.get("reasons"), list) else []
-                    )
-                    if isinstance(reason, str)
-                }
-            )
-            lines.append(
-                f"  - all scanned tickers were ineligible ({', '.join(skipped)}): "
-                f"{'; '.join(reasons[:3]) or 'see scan.json'}"
-            )
+        skipped = [rank for rank in ranking if isinstance(rank, dict) and not rank.get("eligible")]
+        if skipped:
+            details: list[str] = []
+            for rank in skipped:
+                label = rank.get("label", "?")
+                raw_reasons = rank.get("reasons")
+                reasons = (
+                    [str(reason) for reason in raw_reasons] if isinstance(raw_reasons, list) else []
+                )
+                details.append(f"{label}: {'; '.join(reasons) or 'see scan.json'}")
+            lines.append(f"  - ineligible: {'; '.join(details)}")
     if saw_rank and not saw_signals:
         lines.append(
             "- FAIL no scanned ticker has a signals file; news scores use zero observed signal"

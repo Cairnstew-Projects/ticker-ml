@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from .validation import finite_or_none
+
 #: Minimum overlapping return observations before a correlation counts.
 MIN_CORRELATION_OBSERVATIONS = 2
 
@@ -30,7 +32,7 @@ class CorrelationExclusion:
         return {
             "label": self.label,
             "correlated_with": self.correlated_with,
-            "correlation": self.correlation,
+            "correlation": finite_or_none(self.correlation),
         }
 
 
@@ -51,11 +53,13 @@ class ShortlistSelection:
         return {
             "labels": list(self.labels),
             "limit": self.limit,
-            "max_correlation": self.max_correlation,
+            "max_correlation": finite_or_none(self.max_correlation)
+            if self.max_correlation is not None
+            else None,
             "profile": self.profile,
             "timeframe": self.timeframe,
             "as_of": self.as_of,
-            "scores": dict(self.scores),
+            "scores": {label: finite_or_none(score) for label, score in self.scores.items()},
             "excluded": [exclusion.to_dict() for exclusion in self.excluded],
         }
 

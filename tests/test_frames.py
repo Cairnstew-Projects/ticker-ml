@@ -213,6 +213,28 @@ def test_write_signals_rejects_missing_fields(tmp_path: Path) -> None:
         write_signals([{"ticker": "BTC"}], tmp_path / "signals.jsonl")
 
 
+def test_load_signals_validates_types_ranges_and_locations(tmp_path: Path) -> None:
+    base = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.25,
+        "article_count": 2,
+        "novelty_flag": False,
+    }
+    bad_records = (
+        {**base, "novelty_flag": "false"},
+        {**base, "sentiment_score": "not-a-number"},
+        {**base, "sentiment_score": 1.5},
+        {**base, "article_count": -1},
+        {**base, "timestamp": "not-a-timestamp"},
+    )
+    for position, record in enumerate(bad_records, start=1):
+        path = tmp_path / f"bad-{position}.jsonl"
+        path.write_text(json.dumps(record) + "\n")
+        with pytest.raises(DataContractError, match="record 1"):
+            load_signals(path)
+
+
 def test_load_signals_preserves_duplicate_timestamps_for_align(tmp_path: Path) -> None:
     records = [
         {

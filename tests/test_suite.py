@@ -187,6 +187,42 @@ def test_scan_suite_cli_rejects_unknown_profile(
     assert "unknown scan profile" in capsys.readouterr().err
 
 
+def test_suite_exposes_ineligible_skip_reasons(tmp_path: Path) -> None:
+    from ticker_ml.scanner.render import suite_table
+
+    data = tmp_path / "data"
+    data.mkdir()
+    save_prices(_frame(240), data / "AAA_USD_1h_prices.csv")
+    save_prices(_frame(50), data / "BBB_USD_1h_prices.csv")
+    out = tmp_path / "suite"
+    suite = run_profile_suite(
+        data_dir=data,
+        out_dir=out,
+        profiles=["balanced"],
+        as_of=_frame(240).index[-1].isoformat(),
+    )
+    payload = json.loads((out / "suite.json").read_text())
+    entry = payload["profiles"][0]
+    assert entry["eligible"] == 1
+    assert "BBB_USD" in entry["ineligible"]
+    assert "only 50 bars" in " ".join(entry["ineligible"]["BBB_USD"])
+    table = suite_table(suite)
+    assert "skip BBB_USD" in table
+    assert "only 50 bars" in table
+
+
+def test_suite_json_omits_non_finite_numbers(tmp_path: Path) -> None:
+    data, as_of = _universe(tmp_path, bars=240)
+    out = tmp_path / "suite"
+    run_profile_suite(data_dir=data, out_dir=out, profiles=["balanced"], as_of=as_of)
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard JSON constant: {value}")
+
+    json.loads((out / "suite.json").read_text(), parse_constant=reject_constant)
+    json.loads((out / "balanced" / "scan.json").read_text(), parse_constant=reject_constant)
+
+
 def test_suite_exposes_signal_coverage_per_ticker(tmp_path: Path) -> None:
     from ticker_ml.sources import write_signals
 

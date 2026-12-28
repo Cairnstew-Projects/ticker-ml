@@ -203,14 +203,31 @@ class WalkForwardSummary:
     runs: int
     median_skill: float
     median_skill_rmse: float
+    mean_skill_rmse: float
+    min_skill_rmse: float
+    max_skill_rmse: float
+    beat_rate_rmse: float
+    median_skill_smape: float
+    mean_skill_smape: float
+    min_skill_smape: float
+    max_skill_smape: float
+    beat_rate_smape: float
     mean_skill: float
     min_skill: float
     max_skill: float
     std_skill: float
     beat_rate: float
     median_mae: float
+    median_rmse: float
+    median_naive_rmse: float
     median_mape: float
+    median_smape: float
+    median_naive_smape: float
     median_direction: float
+
+    @property
+    def rmse_beat_rate(self) -> float:
+        return self.beat_rate_rmse
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -219,13 +236,26 @@ class WalkForwardSummary:
             "runs": self.runs,
             "median_skill": self.median_skill,
             "median_skill_rmse": self.median_skill_rmse,
+            "mean_skill_rmse": self.mean_skill_rmse,
+            "min_skill_rmse": self.min_skill_rmse,
+            "max_skill_rmse": self.max_skill_rmse,
+            "beat_rate_rmse": self.beat_rate_rmse,
+            "median_skill_smape": self.median_skill_smape,
+            "mean_skill_smape": self.mean_skill_smape,
+            "min_skill_smape": self.min_skill_smape,
+            "max_skill_smape": self.max_skill_smape,
+            "beat_rate_smape": self.beat_rate_smape,
             "mean_skill": self.mean_skill,
             "min_skill": self.min_skill,
             "max_skill": self.max_skill,
             "std_skill": self.std_skill,
             "beat_rate": self.beat_rate,
             "median_mae": self.median_mae,
+            "median_rmse": self.median_rmse,
+            "median_naive_rmse": self.median_naive_rmse,
             "median_mape": self.median_mape,
+            "median_smape": self.median_smape,
+            "median_naive_smape": self.median_naive_smape,
             "median_direction": self.median_direction,
         }
 
@@ -263,8 +293,13 @@ def _summary(
 ) -> WalkForwardSummary:
     skills = np.array([r.metrics.skill_score for r in results], dtype=np.float64)
     skills_rmse = np.array([r.metrics.skill_rmse for r in results], dtype=np.float64)
+    skills_smape = np.array([r.metrics.skill_smape for r in results], dtype=np.float64)
     mae = np.array([r.metrics.mae for r in results], dtype=np.float64)
+    rmse = np.array([r.metrics.rmse for r in results], dtype=np.float64)
+    naive_rmse = np.array([r.metrics.naive_rmse for r in results], dtype=np.float64)
     mape = np.array([r.metrics.mape for r in results], dtype=np.float64)
+    smape = np.array([r.metrics.smape for r in results], dtype=np.float64)
+    naive_smape = np.array([r.metrics.naive_smape for r in results], dtype=np.float64)
     direction = np.array([r.metrics.direction_accuracy for r in results], dtype=np.float64)
 
     finite_skills = skills[np.isfinite(skills)]
@@ -273,19 +308,48 @@ def _summary(
         finite = values[np.isfinite(values)]
         return float(np.median(finite)) if finite.size else float("nan")
 
+    def _mean(values: np.ndarray) -> float:
+        finite = values[np.isfinite(values)]
+        return float(np.mean(finite)) if finite.size else float("nan")
+
+    def _min(values: np.ndarray) -> float:
+        finite = values[np.isfinite(values)]
+        return float(np.min(finite)) if finite.size else float("nan")
+
+    def _max(values: np.ndarray) -> float:
+        finite = values[np.isfinite(values)]
+        return float(np.max(finite)) if finite.size else float("nan")
+
+    def _beat_rate(values: np.ndarray) -> float:
+        finite = values[np.isfinite(values)]
+        return float(np.mean(finite > 0.0)) if finite.size else float("nan")
+
     return WalkForwardSummary(
         folds=wf_spec.folds,
         seeds=len(seeds),
         runs=len(results),
         median_skill=_median(skills),
         median_skill_rmse=_median(skills_rmse),
+        mean_skill_rmse=_mean(skills_rmse),
+        min_skill_rmse=_min(skills_rmse),
+        max_skill_rmse=_max(skills_rmse),
+        beat_rate_rmse=_beat_rate(skills_rmse),
+        median_skill_smape=_median(skills_smape),
+        mean_skill_smape=_mean(skills_smape),
+        min_skill_smape=_min(skills_smape),
+        max_skill_smape=_max(skills_smape),
+        beat_rate_smape=_beat_rate(skills_smape),
         mean_skill=float(np.mean(finite_skills)) if finite_skills.size else float("nan"),
         min_skill=float(np.min(finite_skills)) if finite_skills.size else float("nan"),
         max_skill=float(np.max(finite_skills)) if finite_skills.size else float("nan"),
         std_skill=float(np.std(finite_skills)) if finite_skills.size else float("nan"),
         beat_rate=float(np.mean(finite_skills > 0.0)) if finite_skills.size else float("nan"),
         median_mae=_median(mae),
+        median_rmse=_median(rmse),
+        median_naive_rmse=_median(naive_rmse),
         median_mape=_median(mape),
+        median_smape=_median(smape),
+        median_naive_smape=_median(naive_smape),
         median_direction=_median(direction),
     )
 
@@ -355,7 +419,8 @@ def walkforward_table(result: WalkForwardResult) -> str:
     """Per-fold rows plus the aggregate distribution."""
     header = (
         f"{'fold':>4} {'seed':>5} {'test range':<25} {'n':>5} "
-        f"{'MAE':>9} {'naive':>9} {'skill':>7} {'skillRMSE':>9} {'dir %':>7}"
+        f"{'MAE':>9} {'naive':>9} {'RMSE':>9} {'naiveRMSE':>9} "
+        f"{'skill':>7} {'skillRMSE':>9} {'dir %':>7}"
     )
     lines = [
         f"walk-forward: {result.config.model}  folds={result.wf_spec.folds}  "
@@ -371,6 +436,8 @@ def walkforward_table(result: WalkForwardResult) -> str:
         lines.append(
             f"{row.fold:>4} {row.seed:>5} {span:<25} {row.metrics.n:>5} "
             f"{fmt_number(row.metrics.mae, 2):>9} {fmt_number(row.metrics.naive_mae, 2):>9} "
+            f"{fmt_number(row.metrics.rmse, 2):>9} "
+            f"{fmt_number(row.metrics.naive_rmse, 2):>9} "
             f"{fmt_number(row.metrics.skill_score, 3):>7} "
             f"{fmt_number(row.metrics.skill_rmse, 3):>9} "
             f"{fmt_number(row.metrics.direction_accuracy * 100.0, 2):>7}"
@@ -381,11 +448,19 @@ def walkforward_table(result: WalkForwardResult) -> str:
             "",
             f"median skill={fmt_number(summary.median_skill, 3)}  "
             f"median skillRMSE={fmt_number(summary.median_skill_rmse, 3)}  "
-            f"mean={fmt_number(summary.mean_skill, 3)}  "
+            f"mean skill={fmt_number(summary.mean_skill, 3)}  "
+            f"mean skillRMSE={fmt_number(summary.mean_skill_rmse, 3)}  "
             f"range=[{fmt_number(summary.min_skill, 3)}, "
             f"{fmt_number(summary.max_skill, 3)}]  "
+            f"rmse range=[{fmt_number(summary.min_skill_rmse, 3)}, "
+            f"{fmt_number(summary.max_skill_rmse, 3)}]  "
             f"std={fmt_number(summary.std_skill, 3)}",
+            f"median RMSE={fmt_number(summary.median_rmse, 2)}  "
+            f"naive RMSE={fmt_number(summary.median_naive_rmse, 2)}  "
+            f"median skillSMAPE={fmt_number(summary.median_skill_smape, 3)}",
             f"folds beating naive={fmt_number(summary.beat_rate * 100.0, 1)}%  "
+            f"folds beating naive RMSE={fmt_number(summary.beat_rate_rmse * 100.0, 1)}%  "
+            f"folds beating naive sMAPE={fmt_number(summary.beat_rate_smape * 100.0, 1)}%  "
             f"median direction={fmt_number(summary.median_direction * 100.0, 2)}%",
             "skill > 0 beats persistence; <= 0 does not.",
         ]

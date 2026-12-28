@@ -48,6 +48,27 @@ def test_dense_training_writes_a_complete_run(tmp_path: Path) -> None:
     assert manifest["input"]["end"] == data.frame.index.max().isoformat()
 
 
+def test_run_manifest_reports_input_coverage(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    data = _tiny()
+    frame = data.frame.copy()
+    frame["signals_missing"] = np.where(np.arange(len(frame)) % 2 == 0, 0.0, 1.0)
+    manifest_data = replace(data, frame=frame)
+    result = train(
+        manifest_data,
+        TrainConfig(model="dense", epochs=1, hidden=8, batch_size=16, seed=1),
+        tmp_path / "coverage",
+    )
+    manifest = json.loads((result.run_dir / "run.json").read_text())
+    coverage = manifest["input"]["coverage"]
+    assert coverage["signals_missing"] == pytest.approx(0.5)
+    feature = coverage["features"]["signals_missing"]
+    assert feature["finite"] == len(frame)
+    assert feature["missing"] == 0
+    assert coverage["features"]["close"]["finite"] == len(frame)
+
+
 def test_training_is_deterministic_for_a_seed(tmp_path: Path) -> None:
     data = _tiny()
     config = TrainConfig(model="dense", epochs=2, hidden=8, batch_size=16, seed=3)

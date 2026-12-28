@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import math
 from typing import cast
 
 import pandas as pd
+
+
+def finite_or_none(value: float) -> float | None:
+    """Return a JSON-safe float, or ``None`` for NaN/inf."""
+    return float(value) if math.isfinite(value) else None
 
 
 def validate_scan_bounds(
