@@ -202,6 +202,7 @@ class WalkForwardSummary:
     seeds: int
     runs: int
     median_skill: float
+    median_skill_rmse: float
     mean_skill: float
     min_skill: float
     max_skill: float
@@ -217,6 +218,7 @@ class WalkForwardSummary:
             "seeds": self.seeds,
             "runs": self.runs,
             "median_skill": self.median_skill,
+            "median_skill_rmse": self.median_skill_rmse,
             "mean_skill": self.mean_skill,
             "min_skill": self.min_skill,
             "max_skill": self.max_skill,
@@ -260,6 +262,7 @@ def _summary(
     seeds: tuple[int, ...],
 ) -> WalkForwardSummary:
     skills = np.array([r.metrics.skill_score for r in results], dtype=np.float64)
+    skills_rmse = np.array([r.metrics.skill_rmse for r in results], dtype=np.float64)
     mae = np.array([r.metrics.mae for r in results], dtype=np.float64)
     mape = np.array([r.metrics.mape for r in results], dtype=np.float64)
     direction = np.array([r.metrics.direction_accuracy for r in results], dtype=np.float64)
@@ -275,6 +278,7 @@ def _summary(
         seeds=len(seeds),
         runs=len(results),
         median_skill=_median(skills),
+        median_skill_rmse=_median(skills_rmse),
         mean_skill=float(np.mean(finite_skills)) if finite_skills.size else float("nan"),
         min_skill=float(np.min(finite_skills)) if finite_skills.size else float("nan"),
         max_skill=float(np.max(finite_skills)) if finite_skills.size else float("nan"),
@@ -351,7 +355,7 @@ def walkforward_table(result: WalkForwardResult) -> str:
     """Per-fold rows plus the aggregate distribution."""
     header = (
         f"{'fold':>4} {'seed':>5} {'test range':<25} {'n':>5} "
-        f"{'MAE':>9} {'naive':>9} {'skill':>7} {'dir %':>7}"
+        f"{'MAE':>9} {'naive':>9} {'skill':>7} {'skillRMSE':>9} {'dir %':>7}"
     )
     lines = [
         f"walk-forward: {result.config.model}  folds={result.wf_spec.folds}  "
@@ -368,6 +372,7 @@ def walkforward_table(result: WalkForwardResult) -> str:
             f"{row.fold:>4} {row.seed:>5} {span:<25} {row.metrics.n:>5} "
             f"{fmt_number(row.metrics.mae, 2):>9} {fmt_number(row.metrics.naive_mae, 2):>9} "
             f"{fmt_number(row.metrics.skill_score, 3):>7} "
+            f"{fmt_number(row.metrics.skill_rmse, 3):>9} "
             f"{fmt_number(row.metrics.direction_accuracy * 100.0, 2):>7}"
         )
     summary = result.summary
@@ -375,6 +380,7 @@ def walkforward_table(result: WalkForwardResult) -> str:
         [
             "",
             f"median skill={fmt_number(summary.median_skill, 3)}  "
+            f"median skillRMSE={fmt_number(summary.median_skill_rmse, 3)}  "
             f"mean={fmt_number(summary.mean_skill, 3)}  "
             f"range=[{fmt_number(summary.min_skill, 3)}, "
             f"{fmt_number(summary.max_skill, 3)}]  "
