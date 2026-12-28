@@ -277,6 +277,15 @@
           "outcome": "pending"
         }
       ]
+    },
+    "pr-31": {
+      "attempts": [
+        {
+          "issue": 31,
+          "at": "2026-12-28T00:19:25.910235785Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -586,6 +595,12 @@
       "type": "attempt",
       "fingerprint": "flow-harden",
       "at": "2026-12-28T00:15:24.430351543Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-31",
+      "issue": 31,
+      "at": "2026-12-28T00:19:25.910235785Z"
     }
   ]
 }
