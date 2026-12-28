@@ -48,11 +48,6 @@ class BaselineForecasts:
     linear: np.ndarray
 
 
-def _zero_if_invalid(values: np.ndarray) -> np.ndarray:
-    values = np.asarray(values, dtype=np.float64)
-    return np.where(np.isfinite(values), values, 0.0)
-
-
 def _last_step(split: Split) -> np.ndarray:
     values = np.asarray(split.X, dtype=np.float64)
     if values.ndim != 3 or values.shape[-1] < 1:
@@ -92,11 +87,7 @@ def fit_baselines(train: Split) -> BaselineParams:
     gram = design.T @ design
     alpha = 1e-3 * float(targets.size)
     gram[1:, 1:] += alpha * np.eye(standardized.shape[1])
-    try:
-        coefficients = np.linalg.solve(gram, design.T @ targets)
-    except np.linalg.LinAlgError:  # pragma: no cover - defensive fallback
-        coefficients = np.zeros(design.shape[1], dtype=np.float64)
-        coefficients[0] = mean_target
+    coefficients = np.linalg.solve(gram, design.T @ targets)
     return BaselineParams(
         mean=mean_target,
         drift=drift,
@@ -119,8 +110,8 @@ def predict_baselines(params: BaselineParams, split: Split) -> BaselineForecasts
     standardized = (last - params.linear_mean) / params.linear_std
     linear = params.linear_intercept + standardized @ params.linear_weights
     return BaselineForecasts(
-        drift=_zero_if_invalid(drift),
-        mean=_zero_if_invalid(mean),
-        ar1=_zero_if_invalid(ar1),
-        linear=_zero_if_invalid(linear),
+        drift=drift,
+        mean=mean,
+        ar1=ar1,
+        linear=linear,
     )
