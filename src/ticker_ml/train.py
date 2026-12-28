@@ -327,6 +327,28 @@ def train(
     (out / "history.json").write_text(json.dumps(history, indent=2) + "\n")
     ordered_input = data.frame.sort_index()
     index = pd.DatetimeIndex(ordered_input.index)
+    coverage: dict[str, Any] = {}
+    if "signals_missing" in ordered_input.columns:
+        missing_flags = np.asarray(
+            pd.to_numeric(ordered_input["signals_missing"], errors="coerce"),
+            dtype=np.float64,
+        )
+        finite_flags = missing_flags[np.isfinite(missing_flags)]
+        coverage["signals_missing"] = float(finite_flags.mean()) if finite_flags.size else None
+    feature_coverage: dict[str, dict[str, int | float | None]] = {}
+    for column in ordered_input.columns:
+        values = np.asarray(
+            pd.to_numeric(ordered_input[column], errors="coerce"),
+            dtype=np.float64,
+        )
+        finite = int(np.isfinite(values).sum())
+        missing = int(values.size - finite)
+        feature_coverage[str(column)] = {
+            "finite": finite,
+            "missing": missing,
+            "missing_rate": float(missing / values.size) if values.size else None,
+        }
+    coverage["features"] = feature_coverage
     manifest = {
         "created_at": datetime.now(UTC).isoformat(),
         "config": config.to_dict(),
@@ -337,6 +359,7 @@ def train(
             "start": index.min().isoformat() if len(index) else None,
             "end": index.max().isoformat() if len(index) else None,
             "sha256": hashlib.sha256(ordered_input.to_csv().encode("utf-8")).hexdigest(),
+            "coverage": coverage,
         },
         "train/val/test_samples": [len(data.train), len(data.val), len(data.test)],
         "best_epoch": best_epoch,

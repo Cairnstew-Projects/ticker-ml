@@ -76,14 +76,38 @@ def test_walk_forward_scores_each_fold_and_summarises(
         assert row.metrics.n > 0
         assert (row.run_dir / "metrics.json").is_file()
     skill_rmse = [row.metrics.skill_rmse for row in result.results]
-    expected_skill_rmse = float(np.median([value for value in skill_rmse if np.isfinite(value)]))
-    assert result.summary.median_skill_rmse == pytest.approx(expected_skill_rmse)
+    finite_skill_rmse = np.array([value for value in skill_rmse if np.isfinite(value)])
+    assert result.summary.median_skill_rmse == pytest.approx(float(np.median(finite_skill_rmse)))
+    assert result.summary.mean_skill_rmse == pytest.approx(float(np.mean(finite_skill_rmse)))
+    assert result.summary.min_skill_rmse == pytest.approx(float(np.min(finite_skill_rmse)))
+    assert result.summary.max_skill_rmse == pytest.approx(float(np.max(finite_skill_rmse)))
+    assert result.summary.beat_rate_rmse == pytest.approx(float(np.mean(finite_skill_rmse > 0.0)))
+    naive_rmse = [row.metrics.naive_rmse for row in result.results]
+    assert result.summary.median_naive_rmse == pytest.approx(
+        float(np.median([value for value in naive_rmse if np.isfinite(value)]))
+    )
     table = walkforward_table(result)
     assert "median skill=" in table
     assert "median skillRMSE=" in table
+    assert "naiveRMSE" in table
     assert "skillRMSE" in table
     payload = result.to_dict()
     assert payload["walk_forward"]["purge_bars"] == 6
+    for key in (
+        "median_skill_rmse",
+        "mean_skill_rmse",
+        "min_skill_rmse",
+        "max_skill_rmse",
+        "beat_rate_rmse",
+        "median_naive_rmse",
+        "median_skill_smape",
+        "mean_skill_smape",
+        "min_skill_smape",
+        "max_skill_smape",
+        "beat_rate_smape",
+        "median_naive_smape",
+    ):
+        assert key in payload["summary"]
     assert payload["summary"]["median_skill_rmse"] == result.summary.median_skill_rmse
     assert len(payload["results"]) == 4
     saved = json.loads((result.out_dir / "walkforward.json").read_text())

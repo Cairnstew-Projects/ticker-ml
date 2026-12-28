@@ -58,8 +58,10 @@ files. Use `--out DIR` to choose the directory.
   The registry is read at run time, so a new profile is included without
   editing the runner. Each profile writes `<out>/<profile>/scan.json`,
   `ranking.csv`, and the shortlist files; `<out>/suite.json` is a
-  self-contained index with every profile's full result and any per-profile
-  error (a failing profile is recorded and the rest still run). The exit code
+  self-contained index with every profile's full result, any per-profile
+  error, and the `ineligible` ticker-to-reasons map (a failing profile is
+  recorded and the rest still run). The suite table also lists skipped
+  tickers with their gate reasons. The exit code
   is non-zero when any profile failed. The `scanner-suite` job in
   `.github/workflows/opencode-scheduled.yml` runs this suite daily with no
   model spend, fetches the default universe with tickerkit, and uploads the
@@ -215,10 +217,14 @@ preferably across several seeds and rolling folds.
 
 `ticker-news-signals history --extended` now supplies historical news breadth
 and disagreement (`source_count`, `sentiment_std`, `scorer_std`); the contract
-and `align` preserve those optional fields. Fetch also writes a
-`<file>.meta.json` sidecar with producer coverage, missing-cell shares, row and
-dropped-row counts, and provenance. Scanner artifacts expose per-ticker signal
-presence and news coverage, and the preflight reads the sidecars offline.
+and `align` preserve those optional fields, and scanner features report
+observed `news_breadth` and `sentiment_disagreement` (NaN when absent). Scanner
+features also report `expected_bars`, `bar_coverage`, and `max_gap_bars` with a
+warning when bars are missing. Fetch also writes a `<file>.meta.json` sidecar
+with producer coverage, missing-cell shares, row and dropped-row counts, drop
+categories, selected candle source, and provenance. Scanner artifacts expose
+per-ticker signal presence and news coverage, and the preflight reads the
+sidecars offline.
 
 Point-in-time derivatives and market metadata remain triage inputs only; none
 of these fields becomes a forecast or a trade signal.

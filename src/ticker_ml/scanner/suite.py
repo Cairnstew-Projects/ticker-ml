@@ -21,6 +21,7 @@ from ..config import Config, utc_stamp
 from ..errors import TickerMLError
 from .profiles import SCAN_PROFILES, profile_for
 from .scan import ScanResult, ScanSpec, TickerInput, discover_tickers, run_scan
+from .validation import finite_or_none
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +54,13 @@ class ProfileSuiteEntry:
                     rank.label: rank.signals is not None for rank in self.result.ranks
                 },
                 "news_coverage": {
-                    rank.label: rank.features.news_coverage for rank in self.result.ranks
+                    rank.label: finite_or_none(rank.features.news_coverage)
+                    for rank in self.result.ranks
+                },
+                "ineligible": {
+                    rank.label: list(rank.reasons)
+                    for rank in self.result.ranks
+                    if not rank.eligible
                 },
                 "shortlist": list(self.result.shortlist.labels),
                 "scan_json": str(self.run_dir / "scan.json"),
@@ -87,7 +94,9 @@ class ScannerSuiteResult:
             "timeframe": self.timeframe,
             "universe": list(self.universe),
             "signals_present": dict(self.signals_present),
-            "news_coverage": dict(self.news_coverage),
+            "news_coverage": {
+                label: finite_or_none(value) for label, value in self.news_coverage.items()
+            },
             "profile_count": len(self.profiles),
             "failed": len(self.failed),
             "out_dir": str(self.out_dir),
@@ -188,7 +197,9 @@ def run_profile_suite(
         signals_present={item.label: item.signals is not None for item in items},
         news_coverage=coverage,
     )
-    (suite_dir / "suite.json").write_text(json.dumps(suite.to_dict(), indent=2) + "\n")
+    (suite_dir / "suite.json").write_text(
+        json.dumps(suite.to_dict(), indent=2, allow_nan=False) + "\n"
+    )
     return suite
 
 

@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from ..errors import DataContractError
+from .validation import finite_or_none
 
 REQUIRED_COLUMNS = ("close", "close_return", "volume", "signals_missing")
 
@@ -36,6 +37,9 @@ class TickerFeatures:
     label: str
     bars: int
     lookback_bars: int
+    expected_bars: int
+    bar_coverage: float
+    max_gap_bars: int
     start: pd.Timestamp | None
     end: pd.Timestamp | None
     last_close: float
@@ -46,8 +50,10 @@ class TickerFeatures:
     autocorrelation: float
     max_drawdown_pct: float
     news_coverage: float
+    news_breadth: float
     sentiment_mean: float
     sentiment_intensity: float
+    sentiment_disagreement: float
     ohlc_completeness: float
     warnings: tuple[str, ...] = ()
 
@@ -56,19 +62,24 @@ class TickerFeatures:
             "label": self.label,
             "bars": self.bars,
             "lookback_bars": self.lookback_bars,
+            "expected_bars": self.expected_bars,
+            "bar_coverage": finite_or_none(self.bar_coverage),
+            "max_gap_bars": self.max_gap_bars,
             "start": self.start.isoformat() if self.start is not None else None,
             "end": self.end.isoformat() if self.end is not None else None,
-            "last_close": self.last_close,
-            "median_dollar_volume": self.median_dollar_volume,
-            "median_abs_return": self.median_abs_return,
-            "realized_vol_pct": self.realized_vol_pct,
-            "trend_pct": self.trend_pct,
-            "autocorrelation": self.autocorrelation,
-            "max_drawdown_pct": self.max_drawdown_pct,
-            "news_coverage": self.news_coverage,
-            "sentiment_mean": self.sentiment_mean,
-            "sentiment_intensity": self.sentiment_intensity,
-            "ohlc_completeness": self.ohlc_completeness,
+            "last_close": finite_or_none(self.last_close),
+            "median_dollar_volume": finite_or_none(self.median_dollar_volume),
+            "median_abs_return": finite_or_none(self.median_abs_return),
+            "realized_vol_pct": finite_or_none(self.realized_vol_pct),
+            "trend_pct": finite_or_none(self.trend_pct),
+            "autocorrelation": finite_or_none(self.autocorrelation),
+            "max_drawdown_pct": finite_or_none(self.max_drawdown_pct),
+            "news_coverage": finite_or_none(self.news_coverage),
+            "news_breadth": finite_or_none(self.news_breadth),
+            "sentiment_mean": finite_or_none(self.sentiment_mean),
+            "sentiment_intensity": finite_or_none(self.sentiment_intensity),
+            "sentiment_disagreement": finite_or_none(self.sentiment_disagreement),
+            "ohlc_completeness": finite_or_none(self.ohlc_completeness),
             "warnings": list(self.warnings),
         }
 
@@ -78,6 +89,29 @@ def _max_drawdown_pct(close: np.ndarray) -> float:
     safe_peak = np.where(running_peak == 0, np.nan, running_peak)
     drawdown = close / safe_peak - 1.0
     return float(np.nanmin(drawdown) * -100.0) if np.isfinite(drawdown).any() else float("nan")
+
+
+def _index_ns(index: pd.DatetimeIndex) -> np.ndarray:
+    return np.asarray(index.to_numpy(dtype="datetime64[ns]"), dtype=np.int64)
+
+
+def _cadence(index: pd.DatetimeIndex) -> pd.Timedelta:
+    if len(index) >= 2:
+        deltas = np.diff(_index_ns(index))
+        positive = deltas[deltas > 0]
+        if positive.size:
+            return cast(pd.Timedelta, pd.Timedelta(int(np.median(positive)), unit="ns"))
+    return cast(pd.Timedelta, pd.Timedelta(hours=1))
+
+
+def _observed_mean(window: pd.DataFrame, present: np.ndarray, column: str) -> float:
+    if column not in window.columns:
+        return float("nan")
+    values = np.asarray(
+        pd.to_numeric(window.loc[present, column], errors="coerce"), dtype=np.float64
+    )
+    finite = values[np.isfinite(values)]
+    return _finite(float(finite.mean())) if finite.size else float("nan")
 
 
 def compute_features(
@@ -150,6 +184,25 @@ def compute_features(
         sentiment_mean = float("nan")
         sentiment_intensity = float("nan")
         warnings.append("no news vectors in the lookback window")
+    news_breadth = _observed_mean(window, present, "source_count")
+    sentiment_disagreement = _observed_mean(window, present, "sentiment_std")
+
+    index = pd.DatetimeIndex(window.index)
+    cadence = int(_cadence(pd.DatetimeIndex(ordered.index)).value)
+    if len(index) > 1:
+        stamps = _index_ns(index)
+        span_ns = int(stamps[-1] - stamps[0])
+        expected_bars = max(len(window), round(span_ns / cadence) + 1)
+        max_step = int(np.max(np.diff(stamps)))
+        max_gap_bars = max(1, round(max_step / cadence))
+    else:
+        expected_bars = len(window)
+        max_gap_bars = 1
+    bar_coverage = float(len(window) / expected_bars) if expected_bars else float("nan")
+    if max_gap_bars > 1 or bar_coverage < 1.0:
+        warnings.append(
+            f"bar gaps: coverage {bar_coverage * 100:.0f}%, max gap {max_gap_bars} bar(s)"
+        )
 
     ohlc_columns = [
         column for column in ("open", "high", "low", "volume") if column in window.columns
@@ -167,6 +220,9 @@ def compute_features(
         label=label,
         bars=len(ordered),
         lookback_bars=len(window),
+        expected_bars=expected_bars,
+        bar_coverage=_finite(bar_coverage),
+        max_gap_bars=max_gap_bars,
         start=cast(pd.Timestamp, pd.Timestamp(str(index[0]))) if len(index) else None,
         end=cast(pd.Timestamp, pd.Timestamp(str(index[-1]))) if len(index) else None,
         last_close=last_close,
@@ -181,8 +237,10 @@ def compute_features(
         autocorrelation=autocorrelation,
         max_drawdown_pct=_max_drawdown_pct(close),
         news_coverage=_finite(news_coverage),
+        news_breadth=news_breadth,
         sentiment_mean=sentiment_mean,
         sentiment_intensity=sentiment_intensity,
+        sentiment_disagreement=sentiment_disagreement,
         ohlc_completeness=ohlc_completeness,
         warnings=tuple(warnings),
     )

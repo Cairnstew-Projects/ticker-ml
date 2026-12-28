@@ -28,8 +28,12 @@ The canonical ticker-news-signals record, one object per line:
 
 - One record per non-empty UTC hour (the file is sparse). Duplicate timestamps
   are preserved so `align` aggregates every vector in the bucket.
+- `timestamp` must be parseable ISO-8601; `sentiment_score` must be a finite
+  number in `[-1, 1]`; `article_count` must be a finite non-negative number;
+  and `novelty_flag` must be a JSON boolean (not a string or number).
 - Optional extended fields emitted by `--extended` are preserved:
-  `source_count`, `sentiment_std`, and `scorer_std`.
+  `source_count`, `sentiment_std`, and `scorer_std` (finite non-negative
+  numbers when present).
 - `ticker-ml signals` uses `ticker-news-signals history --extended` (Wayback
   archive). A live timer can instead run
   `ticker-news-signals pull --append --output <file>`.
@@ -40,8 +44,11 @@ Fetch writes `<file>.meta.json` next to each canonical file, for example
 `BTC_USD_1h_prices.meta.json` and `BTC_USD_signals.meta.json`. Each sidecar
 records `ticker`, `timeframe`, `command`, `created_at`, `input_rows`, `rows`,
 `dropped_rows`, `missing_cells` (per-field missing share), and `coverage`
-(producer coverage when supplied, plus field coverage and time bounds). The
-scanner preflight reads these files offline without calling the producers.
+(producer coverage when supplied, plus field coverage and time bounds). Price
+sidecars also break drops into `duplicate_rows`, `invalid_timestamp_rows`, and
+`invalid_close_rows` and record the selected `candle_source` and
+`candle_series_kind`; those fields are mirrored in `coverage`. The scanner
+preflight reads these files offline without calling the producers.
 
 ## Joining
 

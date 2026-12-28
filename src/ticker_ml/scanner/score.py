@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .features import TickerFeatures
+from .validation import finite_or_none
 
 SCORE_KEYS = ("liquidity", "movement", "trend", "structure", "news", "quality")
 
@@ -91,15 +92,15 @@ class ScoreComponents:
     quality: float
     total: float
 
-    def to_dict(self) -> dict[str, float]:
+    def to_dict(self) -> dict[str, float | None]:
         return {
-            "liquidity": self.liquidity,
-            "movement": self.movement,
-            "trend": self.trend,
-            "structure": self.structure,
-            "news": self.news,
-            "quality": self.quality,
-            "total": self.total,
+            "liquidity": finite_or_none(self.liquidity),
+            "movement": finite_or_none(self.movement),
+            "trend": finite_or_none(self.trend),
+            "structure": finite_or_none(self.structure),
+            "news": finite_or_none(self.news),
+            "quality": finite_or_none(self.quality),
+            "total": finite_or_none(self.total),
         }
 
 
@@ -122,11 +123,11 @@ class ScoreStability:
     def to_dict(self) -> dict[str, object]:
         return {
             "windows": self.windows,
-            "scores": list(self.scores),
-            "mean": self.mean,
-            "std": self.std,
-            "minimum": self.minimum,
-            "maximum": self.maximum,
+            "scores": [finite_or_none(score) for score in self.scores],
+            "mean": finite_or_none(self.mean),
+            "std": finite_or_none(self.std),
+            "minimum": finite_or_none(self.minimum),
+            "maximum": finite_or_none(self.maximum),
         }
 
 
