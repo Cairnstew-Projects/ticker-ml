@@ -25,7 +25,7 @@ DEFAULT_FEATURES = (
     "signals_missing",
 )
 
-TARGET_MODES = ("level", "delta")
+TARGET_MODES = ("level", "delta", "log")
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,17 +116,18 @@ class WindowedData:
     test: Split
     frame: pd.DataFrame
 
-    @property
-    def target_index(self) -> int:
-        return self.feature_names.index(self.spec.target)
-
 
 def make_split(frame: pd.DataFrame, spec: WindowSpec, name: str = "split") -> Split:
-    """Build supervised windows from one contiguous frame slice."""
+    """Build supervised windows from one contiguous frame slice.
+
+    The target column may be fed to the model as an input feature, but it does
+    not have to be: the target series is read independently so stationary
+    feature sets can forecast a non-stationary level such as raw ``close``.
+    """
     if not frame.index.is_monotonic_increasing:
         frame = frame.sort_index()
     values = frame.loc[:, list(spec.features)].to_numpy(dtype=np.float64)
-    target_position = spec.features.index(spec.target)
+    target_series = frame.loc[:, spec.target].to_numpy(dtype=np.float64)
     needed = spec.window + spec.horizon
     if len(frame) < needed:
         raise DataContractError(
@@ -135,15 +136,10 @@ def make_split(frame: pd.DataFrame, spec: WindowSpec, name: str = "split") -> Sp
         )
 
     sample_count = len(frame) - needed + 1
+    positions = np.arange(sample_count)
     X = np.stack([values[i : i + spec.window] for i in range(sample_count)])
-    y = np.array(
-        [values[i + spec.window + spec.horizon - 1, target_position] for i in range(sample_count)],
-        dtype=np.float64,
-    )
-    last = np.array(
-        [values[i + spec.window - 1, target_position] for i in range(sample_count)],
-        dtype=np.float64,
-    )
+    y = target_series[positions + spec.window + spec.horizon - 1].astype(np.float64, copy=False)
+    last = target_series[positions + spec.window - 1].astype(np.float64, copy=False)
     index = pd.DatetimeIndex(frame.index)
     timestamps = index[spec.window + spec.horizon - 1 :][:sample_count]
     timestamps.name = "timestamp"
@@ -155,11 +151,6 @@ def validate_frame(frame: pd.DataFrame, spec: WindowSpec) -> pd.DataFrame:
     missing = [name for name in (*spec.features, spec.target) if name not in frame.columns]
     if missing:
         raise DataContractError(f"frame is missing required column(s): {missing}")
-    if spec.target not in spec.features:
-        raise DataContractError(
-            f"target {spec.target!r} must be one of the features {spec.features}; "
-            "include it in the feature list or pick another target"
-        )
     if frame.empty:
         raise DataContractError("frame is empty")
     if not isinstance(frame.index, pd.DatetimeIndex):
@@ -168,16 +159,16 @@ def validate_frame(frame: pd.DataFrame, spec: WindowSpec) -> pd.DataFrame:
     if ordered.index.has_duplicates:
         raise DataContractError("frame index contains duplicate timestamps")
     non_finite: dict[str, int] = {}
-    for column in spec.features:
+    for column in dict.fromkeys((*spec.features, spec.target)):
         values = np.asarray(pd.to_numeric(ordered[column], errors="coerce"), dtype=np.float64)
         count = int((~np.isfinite(values)).sum())
         if count:
             non_finite[column] = count
     if non_finite:
         raise DataContractError(
-            f"feature column(s) {non_finite} contain non-finite values; use causal derived "
-            "columns (e.g. volume_zscore_24, bar_range) or remove incomplete raw columns "
-            "from --features"
+            f"feature/target column(s) {non_finite} contain non-finite values; use causal "
+            "derived columns (e.g. volume_zscore_24, bar_range) or remove incomplete raw "
+            "columns from --features"
         )
     return ordered
 

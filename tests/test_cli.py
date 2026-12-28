@@ -320,9 +320,45 @@ def test_train_rejects_bad_split_fractions(
     assert "split fractions must sum to 1.0" in capsys.readouterr().err
 
 
-def test_train_rejects_target_outside_features(
+def test_train_allows_target_outside_features(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    series = make_series(SyntheticSpec(length=220, seed=4)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    run = tmp_path / "run"
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close",
+                "--target",
+                "close_return",
+                "--model",
+                "dense",
+                "--window",
+                "8",
+                "--epochs",
+                "1",
+                "--hidden",
+                "8",
+                "--batch-size",
+                "16",
+                "--out",
+                str(run),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    checkpoint = load_checkpoint(run)
+    assert checkpoint.spec.target == "close_return"
+    assert checkpoint.spec.features == ("close",)
+
+
+def test_train_rejects_unknown_target(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     series = make_series(SyntheticSpec(length=120, seed=4)).rename(columns={"value": "close"})
     prices = save_prices(series, tmp_path / "prices.csv")
     assert (
@@ -334,14 +370,14 @@ def test_train_rejects_target_outside_features(
                 "--features",
                 "close",
                 "--target",
-                "close_return",
+                "nope",
                 "--out",
                 str(tmp_path / "run"),
             ]
         )
         == 1
     )
-    assert "must be one of the features" in capsys.readouterr().err
+    assert "missing required column" in capsys.readouterr().err
 
 
 def test_doctor_prints_paths(

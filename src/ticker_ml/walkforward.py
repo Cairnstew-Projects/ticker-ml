@@ -20,12 +20,22 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
+from .baselines import fit_baselines, predict_baselines
 from .config import utc_stamp
 from .data.windows import WindowedData, WindowSpec, make_split, validate_frame
 from .errors import DataContractError
-from .metrics import Metrics
+from .evaluate import load_checkpoint, predict_split
+from .metrics import (
+    BaselineSkills,
+    Metrics,
+    MoveRegimeSkill,
+    move_regime_skill,
+    skill_vs_naive,
+)
 from .render import fmt_number
 from .train import TrainConfig, train
+
+BOOTSTRAP_ITERATIONS = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,6 +186,8 @@ class FoldResult:
     val_bars: int
     test_bars: int
     metrics: Metrics
+    regimes: MoveRegimeSkill
+    baselines: BaselineSkills
     run_dir: Path
 
     def to_dict(self) -> dict[str, Any]:
@@ -192,6 +204,8 @@ class FoldResult:
             "val_bars": self.val_bars,
             "test_bars": self.test_bars,
             "metrics": self.metrics.to_dict(),
+            "regimes": self.regimes.to_dict(),
+            "baselines": self.baselines.to_dict(),
             "run_dir": str(self.run_dir),
         }
 
@@ -217,6 +231,18 @@ class WalkForwardSummary:
     max_skill: float
     std_skill: float
     beat_rate: float
+    ci95_skill_low: float
+    ci95_skill_high: float
+    ci95_skill_rmse_low: float
+    ci95_skill_rmse_high: float
+    median_small_move_skill: float
+    median_large_move_skill: float
+    median_baseline_drift_skill: float
+    median_baseline_mean_skill: float
+    median_baseline_ar1_skill: float
+    median_baseline_linear_skill: float
+    model_beats_ar1: float
+    model_beats_linear: float
     median_mae: float
     median_rmse: float
     median_naive_rmse: float
@@ -250,6 +276,18 @@ class WalkForwardSummary:
             "max_skill": self.max_skill,
             "std_skill": self.std_skill,
             "beat_rate": self.beat_rate,
+            "ci95_skill_low": self.ci95_skill_low,
+            "ci95_skill_high": self.ci95_skill_high,
+            "ci95_skill_rmse_low": self.ci95_skill_rmse_low,
+            "ci95_skill_rmse_high": self.ci95_skill_rmse_high,
+            "median_small_move_skill": self.median_small_move_skill,
+            "median_large_move_skill": self.median_large_move_skill,
+            "median_baseline_drift_skill": self.median_baseline_drift_skill,
+            "median_baseline_mean_skill": self.median_baseline_mean_skill,
+            "median_baseline_ar1_skill": self.median_baseline_ar1_skill,
+            "median_baseline_linear_skill": self.median_baseline_linear_skill,
+            "model_beats_ar1": self.model_beats_ar1,
+            "model_beats_linear": self.model_beats_linear,
             "median_mae": self.median_mae,
             "median_rmse": self.median_rmse,
             "median_naive_rmse": self.median_naive_rmse,
@@ -286,6 +324,33 @@ class WalkForwardResult:
         }
 
 
+def _bootstrap_mean_ci(
+    values: np.ndarray,
+    *,
+    iterations: int = BOOTSTRAP_ITERATIONS,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> tuple[float, float]:
+    """Percentile bootstrap CI for the mean of the finite per-run values.
+
+    This is a distribution across fold/seed runs, not across bars; with only a
+    handful of runs the interval is necessarily wide and should be read as a
+    noise check rather than a formal significance test.
+    """
+    finite = values[np.isfinite(values)]
+    if not finite.size:
+        return float("nan"), float("nan")
+    if finite.size == 1:
+        return float(finite[0]), float(finite[0])
+    rng = np.random.default_rng(seed)
+    indices = rng.integers(0, finite.size, size=(iterations, finite.size))
+    means = finite[indices].mean(axis=1)
+    return (
+        float(np.quantile(means, alpha / 2.0)),
+        float(np.quantile(means, 1.0 - alpha / 2.0)),
+    )
+
+
 def _summary(
     results: tuple[FoldResult, ...],
     wf_spec: WalkForwardSpec,
@@ -301,8 +366,23 @@ def _summary(
     smape = np.array([r.metrics.smape for r in results], dtype=np.float64)
     naive_smape = np.array([r.metrics.naive_smape for r in results], dtype=np.float64)
     direction = np.array([r.metrics.direction_accuracy for r in results], dtype=np.float64)
+    small_skills = np.array([r.regimes.small_skill for r in results], dtype=np.float64)
+    large_skills = np.array([r.regimes.large_skill for r in results], dtype=np.float64)
+    drift_skills = np.array([r.baselines.drift_skill for r in results], dtype=np.float64)
+    mean_skills = np.array([r.baselines.mean_skill for r in results], dtype=np.float64)
+    ar1_skills = np.array([r.baselines.ar1_skill for r in results], dtype=np.float64)
+    linear_skills = np.array([r.baselines.linear_skill for r in results], dtype=np.float64)
 
     finite_skills = skills[np.isfinite(skills)]
+    ci95_skill_low, ci95_skill_high = _bootstrap_mean_ci(skills)
+    ci95_skill_rmse_low, ci95_skill_rmse_high = _bootstrap_mean_ci(skills_rmse)
+
+    def _beat_rate_vs(baseline: np.ndarray) -> float:
+        paired = np.isfinite(skills) & np.isfinite(baseline)
+        return float(np.mean(skills[paired] > baseline[paired])) if paired.any() else float("nan")
+
+    model_beats_ar1 = _beat_rate_vs(ar1_skills)
+    model_beats_linear = _beat_rate_vs(linear_skills)
 
     def _median(values: np.ndarray) -> float:
         finite = values[np.isfinite(values)]
@@ -344,6 +424,18 @@ def _summary(
         max_skill=float(np.max(finite_skills)) if finite_skills.size else float("nan"),
         std_skill=float(np.std(finite_skills)) if finite_skills.size else float("nan"),
         beat_rate=float(np.mean(finite_skills > 0.0)) if finite_skills.size else float("nan"),
+        ci95_skill_low=ci95_skill_low,
+        ci95_skill_high=ci95_skill_high,
+        ci95_skill_rmse_low=ci95_skill_rmse_low,
+        ci95_skill_rmse_high=ci95_skill_rmse_high,
+        median_small_move_skill=_median(small_skills),
+        median_large_move_skill=_median(large_skills),
+        median_baseline_drift_skill=_median(drift_skills),
+        median_baseline_mean_skill=_median(mean_skills),
+        median_baseline_ar1_skill=_median(ar1_skills),
+        median_baseline_linear_skill=_median(linear_skills),
+        model_beats_ar1=model_beats_ar1,
+        model_beats_linear=model_beats_linear,
         median_mae=_median(mae),
         median_rmse=_median(rmse),
         median_naive_rmse=_median(naive_rmse),
@@ -381,9 +473,29 @@ def walk_forward(
     index = ordered.index
     for bound in bounds:
         data = _fold_data(ordered, window_spec, bound)
+        baseline_params = fit_baselines(data.train)
+        baseline_forecasts = predict_baselines(baseline_params, data.test)
+        baseline_skills = BaselineSkills(
+            drift_skill=skill_vs_naive(
+                data.test.y, baseline_forecasts.drift, data.test.last_observed
+            ),
+            mean_skill=skill_vs_naive(
+                data.test.y, baseline_forecasts.mean, data.test.last_observed
+            ),
+            ar1_skill=skill_vs_naive(data.test.y, baseline_forecasts.ar1, data.test.last_observed),
+            linear_skill=skill_vs_naive(
+                data.test.y, baseline_forecasts.linear, data.test.last_observed
+            ),
+        )
         for seed in seeds:
             run_dir = root / f"fold-{bound.index}-seed-{seed}"
             run = train(data, replace(config, seed=seed), run_dir)
+            predictions = predict_split(load_checkpoint(run_dir), data.test)
+            regimes = move_regime_skill(
+                predictions["actual"].to_numpy(),
+                predictions["predicted"].to_numpy(),
+                predictions["naive"].to_numpy(),
+            )
             results.append(
                 FoldResult(
                     fold=bound.index,
@@ -398,6 +510,8 @@ def walk_forward(
                     val_bars=bound.val_end - bound.val_start,
                     test_bars=bound.test_end - bound.test_start,
                     metrics=run.metrics["test"],
+                    regimes=regimes,
+                    baselines=baseline_skills,
                     run_dir=run_dir,
                 )
             )
@@ -462,6 +576,18 @@ def walkforward_table(result: WalkForwardResult) -> str:
             f"folds beating naive RMSE={fmt_number(summary.beat_rate_rmse * 100.0, 1)}%  "
             f"folds beating naive sMAPE={fmt_number(summary.beat_rate_smape * 100.0, 1)}%  "
             f"median direction={fmt_number(summary.median_direction * 100.0, 2)}%",
+            f"skill 95% bootstrap CI=[{fmt_number(summary.ci95_skill_low, 3)}, "
+            f"{fmt_number(summary.ci95_skill_high, 3)}]  "
+            f"skillRMSE 95% CI=[{fmt_number(summary.ci95_skill_rmse_low, 3)}, "
+            f"{fmt_number(summary.ci95_skill_rmse_high, 3)}]",
+            f"median skill by move size: small={fmt_number(summary.median_small_move_skill, 3)}  "
+            f"large={fmt_number(summary.median_large_move_skill, 3)}",
+            f"baseline median skill: drift={fmt_number(summary.median_baseline_drift_skill, 3)}  "
+            f"mean={fmt_number(summary.median_baseline_mean_skill, 3)}  "
+            f"ar1={fmt_number(summary.median_baseline_ar1_skill, 3)}  "
+            f"linear={fmt_number(summary.median_baseline_linear_skill, 3)}  "
+            f"model beats AR1={fmt_number(summary.model_beats_ar1 * 100.0, 1)}%  "
+            f"beats linear={fmt_number(summary.model_beats_linear * 100.0, 1)}%",
             "skill > 0 beats persistence; <= 0 does not.",
         ]
     )

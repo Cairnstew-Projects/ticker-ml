@@ -68,10 +68,25 @@ def test_spec_rejects_bad_fractions() -> None:
         WindowSpec(features=("close", "close"))
 
 
-def test_target_must_be_one_of_the_features(price_frame) -> None:
+def test_target_can_be_outside_features(price_frame) -> None:
     spec = WindowSpec(window=10, features=("close",), target="close_return")
-    with pytest.raises(DataContractError, match="must be one of the features"):
-        build_windows(price_frame, spec)
+    data = build_windows(price_frame, spec)
+    assert data.train.X.shape[-1] == 1
+    expected = price_frame["close_return"].to_numpy()
+    target_row = 10
+    assert data.train.y[0] == pytest.approx(expected[target_row])
+    # The input window still carries only the requested feature.
+    assert data.train.X[0, :, 0] == pytest.approx(
+        price_frame["close"].to_numpy()[:10],
+    )
+
+
+def test_non_finite_target_is_rejected(price_frame) -> None:
+    frame = price_frame.copy()
+    frame.loc[frame.index[30], "close_return"] = np.nan
+    spec = WindowSpec(window=10, features=("close",), target="close_return")
+    with pytest.raises(DataContractError, match=r"close_return.*non-finite"):
+        build_windows(frame, spec)
 
 
 def test_aligned_volatility_feature_is_trainable(price_frame) -> None:

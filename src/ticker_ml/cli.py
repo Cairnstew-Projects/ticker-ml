@@ -120,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument(
         "--target",
         default="close",
-        help="feature column to forecast; must appear in --features (default close)",
+        help="frame column to forecast; need not be one of --features (default close)",
     )
     train.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
     train.add_argument(
@@ -146,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--target-mode",
         choices=TARGET_MODES,
         default="delta",
-        help="forecast the raw level or the delta from the last observed bar (default delta)",
+        help="target framing: level, delta, or log ratio from the last bar (default delta)",
     )
     train.add_argument("--epochs", type=int, default=30)
     train.add_argument("--batch-size", type=int, default=64)
@@ -182,7 +182,7 @@ def build_parser() -> argparse.ArgumentParser:
     walk.add_argument(
         "--target",
         default="close",
-        help="feature column to forecast; must appear in --features (default close)",
+        help="frame column to forecast; need not be one of --features (default close)",
     )
     walk.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
     walk.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
@@ -190,7 +190,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--target-mode",
         choices=TARGET_MODES,
         default="delta",
-        help="forecast the raw level or the delta from the last observed bar (default delta)",
+        help="target framing: level, delta, or log ratio from the last bar (default delta)",
     )
     walk.add_argument("--folds", type=int, default=4)
     walk.add_argument("--val-bars", type=int, default=500)

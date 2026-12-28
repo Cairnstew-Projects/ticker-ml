@@ -86,11 +86,18 @@ def test_walk_forward_scores_each_fold_and_summarises(
     assert result.summary.median_naive_rmse == pytest.approx(
         float(np.median([value for value in naive_rmse if np.isfinite(value)]))
     )
+    for row in result.results:
+        assert row.regimes.small_n + row.regimes.large_n == row.metrics.n
     table = walkforward_table(result)
     assert "median skill=" in table
     assert "median skillRMSE=" in table
     assert "naiveRMSE" in table
     assert "skillRMSE" in table
+    assert "bootstrap CI=" in table
+    assert "median skill by move size:" in table
+    assert "baseline median skill:" in table
+    assert "model beats AR1=" in table
+    assert "beats linear=" in table
     payload = result.to_dict()
     assert payload["walk_forward"]["purge_bars"] == 6
     for key in (
@@ -106,9 +113,30 @@ def test_walk_forward_scores_each_fold_and_summarises(
         "max_skill_smape",
         "beat_rate_smape",
         "median_naive_smape",
+        "ci95_skill_low",
+        "ci95_skill_high",
+        "ci95_skill_rmse_low",
+        "ci95_skill_rmse_high",
+        "median_small_move_skill",
+        "median_large_move_skill",
+        "median_baseline_drift_skill",
+        "median_baseline_mean_skill",
+        "median_baseline_ar1_skill",
+        "median_baseline_linear_skill",
+        "model_beats_ar1",
+        "model_beats_linear",
     ):
         assert key in payload["summary"]
+    assert payload["summary"]["ci95_skill_low"] <= payload["summary"]["ci95_skill_high"]
     assert payload["summary"]["median_skill_rmse"] == result.summary.median_skill_rmse
+    assert "regimes" in payload["results"][0]
+    assert "baselines" in payload["results"][0]
+    assert set(payload["results"][0]["baselines"]) == {
+        "drift_skill",
+        "mean_skill",
+        "ar1_skill",
+        "linear_skill",
+    }
     assert len(payload["results"]) == 4
     saved = json.loads((result.out_dir / "walkforward.json").read_text())
     assert saved["summary"] == payload["summary"]

@@ -147,3 +147,88 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
         naive_smape=naive_smape,
         skill_smape=skill_smape,
     )
+
+
+def skill_vs_naive(
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
+    last_observed: ArrayLike,
+) -> float:
+    """MAE skill relative to persistence, returning NaN for an empty baseline."""
+    true, pred = _arrays(y_true, y_pred)
+    naive = np.asarray(last_observed, dtype=np.float64).reshape(-1)
+    if naive.shape != true.shape:
+        raise ValueError(f"shape mismatch: last_observed {naive.shape} vs y_true {true.shape}")
+    naive_mae = float(np.mean(np.abs(true - naive)))
+    if naive_mae <= EPSILON:
+        return float("nan")
+    return 1.0 - float(np.mean(np.abs(true - pred))) / naive_mae
+
+
+@dataclass(frozen=True, slots=True)
+class BaselineSkills:
+    """MAE skill of the simple reference baselines relative to persistence."""
+
+    drift_skill: float
+    mean_skill: float
+    ar1_skill: float
+    linear_skill: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class MoveRegimeSkill:
+    """Skill split by actual move size (small vs large moves).
+
+    The threshold is the ``quantile`` of ``|y_true - last_observed|``. The
+    partition is descriptive — it uses realised moves to ask whether a model
+    only fails on quiet bars or also misses large moves — never a model input.
+    """
+
+    threshold: float
+    small_n: int
+    large_n: int
+    small_skill: float
+    large_skill: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def move_regime_skill(
+    y_true: ArrayLike,
+    y_pred: ArrayLike,
+    last_observed: ArrayLike,
+    *,
+    quantile: float = 0.5,
+) -> MoveRegimeSkill:
+    """Split samples into small/large actual moves and report MAE skill per group."""
+    if not 0.0 < quantile < 1.0:
+        raise ValueError("quantile must be in (0, 1)")
+    true, pred = _arrays(y_true, y_pred)
+    naive = np.asarray(last_observed, dtype=np.float64).reshape(-1)
+    if naive.shape != true.shape:
+        raise ValueError(f"shape mismatch: last_observed {naive.shape} vs y_true {true.shape}")
+    moves = np.abs(true - naive)
+    threshold = float(np.quantile(moves, quantile))
+    small = moves <= threshold
+    large = ~small
+
+    def _skill(mask: np.ndarray) -> float:
+        if not mask.any():
+            return float("nan")
+        naive_mae = float(np.mean(np.abs(true[mask] - naive[mask])))
+        if naive_mae <= EPSILON:
+            return float("nan")
+        model_mae = float(np.mean(np.abs(true[mask] - pred[mask])))
+        return 1.0 - model_mae / naive_mae
+
+    return MoveRegimeSkill(
+        threshold=threshold,
+        small_n=int(small.sum()),
+        large_n=int(large.sum()),
+        small_skill=_skill(small),
+        large_skill=_skill(large),
+    )

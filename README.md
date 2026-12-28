@@ -119,11 +119,14 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
 `ticker-ml train --help` lists the target, model, window, horizon, feature, split,
-optimiser, and regularisation knobs. `--target` selects which `--features` column
-to forecast (default `close`, so the target must be included in `--features`).
-`--target-mode` defaults to `delta` (predict `close - last_observed` and add the
-anchor back), which removes price-level drift from the target; `level` keeps the
-legacy absolute-price framing. The chronological split defaults to 70/15/15 and
+optimiser, and regularisation knobs. `--target` selects which frame column to
+forecast (default `close`). The target does **not** have to be one of `--features`
+— the target series is read independently, so stationary feature sets can forecast
+a drifting level without feeding the raw level back in. `--target-mode` defaults
+to `delta` (predict `target - last_observed` and add the anchor back), which
+removes price-level drift from the target; `level` keeps the legacy absolute
+framing; `log` predicts `log(target / last_observed)` and reconstructs
+`last_observed * exp(output)` for strictly positive targets. The chronological split defaults to 70/15/15 and
 can be changed with `--train-fraction`, `--val-fraction`, and `--test-fraction`
 (they must sum to 1.0). `--weight-decay`, `--dropout`, and `--grad-clip` add
 regularisation. `--loss` selects `huber` (default), `mse`, or `mae`; `mae`

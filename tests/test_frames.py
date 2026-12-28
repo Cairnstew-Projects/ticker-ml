@@ -156,8 +156,25 @@ def test_align_price_features_are_causal() -> None:
     )
     frame = align(prices, None)
     truncated = align(prices.iloc[:25], None)
-    for column in ("close_momentum_24", "volume_zscore_24", "bar_range", "hour_sin", "hour_cos"):
+    for column in (
+        "close_log_return",
+        "close_volatility",
+        "close_volatility_168",
+        "close_ewma_volatility",
+        "close_momentum_24",
+        "volume_zscore_24",
+        "bar_range",
+        "hour_sin",
+        "hour_cos",
+        "day_sin",
+        "day_cos",
+    ):
         assert truncated[column].tolist() == pytest.approx(frame[column].iloc[:25].tolist())
+    assert frame["close_log_return"].iloc[0] == 0.0
+    assert frame["close_log_return"].iloc[1] == pytest.approx(np.log(closes[1] / closes[0]))
+    expected_day = pd.DatetimeIndex(index).dayofweek.to_numpy(dtype=np.float64)
+    assert frame["day_sin"].to_numpy() == pytest.approx(np.sin(2.0 * np.pi * expected_day / 7.0))
+    assert frame["day_cos"].to_numpy() == pytest.approx(np.cos(2.0 * np.pi * expected_day / 7.0))
     assert frame["close_momentum_24"].iloc[:24].tolist() == pytest.approx([0.0] * 24)
     assert frame["close_momentum_24"].iloc[-1] == pytest.approx(
         frame["close"].iloc[-1] / frame["close"].iloc[-25] - 1.0
