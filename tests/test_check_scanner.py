@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -129,3 +130,49 @@ def test_check_scanner_rejects_non_object_suite_artifact(tmp_path: Path) -> None
     assert "OVERALL: FAIL" in result.stdout
     text = report.read_text()
     assert "suite.json is not a JSON object" in text
+
+
+def test_check_scanner_rejects_malformed_suite_fields(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(ROOT / "data" / "README.md", data / "README.md")
+    suite_dir = tmp_path / "suite"
+    (suite_dir / "balanced").mkdir(parents=True)
+    (suite_dir / "balanced" / "scan.json").write_text("{}\n")
+    scan = {
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "spec": {},
+        "universe": 1,
+        "scanned": 1,
+        "eligible": 1,
+        "ranking": [
+            {
+                "label": "AAA_USD",
+                "eligible": True,
+                "signals": "signals.jsonl",
+                "score": {"total": 10**400},
+                "reasons": [],
+            }
+        ],
+        "shortlist": {},
+        "errors": "bad",
+    }
+    suite = {
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "timeframe": "1h",
+        "universe": "AAA_USD",
+        "profile_count": 1,
+        "failed": 0,
+        "profiles": [
+            {"profile": "balanced", "scanned": 1, "eligible": 1, "scan": scan},
+        ],
+    }
+    (suite_dir / "suite.json").write_text(json.dumps(suite))
+    report = tmp_path / "preflight.md"
+    result = _run("--data-dir", str(data), "--suite-dir", str(suite_dir), "--out", str(report))
+    assert result.returncode == 0
+    assert "OVERALL: FAIL" in result.stdout
+    text = report.read_text()
+    assert "suite.json 'universe' is not a list" in text
+    assert "balanced: scan errors is not a list" in text
+    assert "balanced: scan top score is not a finite number" in text

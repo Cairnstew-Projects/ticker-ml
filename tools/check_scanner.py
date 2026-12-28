@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -277,9 +278,12 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
     if missing:
         lines.append(f"- FAIL suite.json missing keys: {', '.join(missing)}")
     universe = payload.get("universe", [])
-    universe_text = (
-        ", ".join(str(item) for item in universe) if isinstance(universe, list) else "(invalid)"
-    )
+    if isinstance(universe, list):
+        universe_text = ", ".join(str(item) for item in universe)
+    else:
+        lines.append("- FAIL suite.json 'universe' is not a list")
+        ok = False
+        universe_text = "(invalid)"
     lines.append(
         f"- profiles: {payload.get('profile_count')}, failed: {payload.get('failed')}, "
         f"universe: {universe_text or '(none)'}, "
@@ -335,11 +339,30 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
         top_text = "-"
         if isinstance(top, dict):
             top_score = top.get("score")
-            total = top_score.get("total", 0) if isinstance(top_score, dict) else 0
-            total_text = f"{total:.1f}" if isinstance(total, (int, float)) else "-"
+            total = top_score.get("total") if isinstance(top_score, dict) else None
+            total_text = "-"
+            if isinstance(total, (int, float)) and not isinstance(total, bool):
+                try:
+                    total_value = float(total)
+                except (OverflowError, ValueError):
+                    lines.append(f"- FAIL {name}: scan top score is not a finite number")
+                    ok = False
+                else:
+                    if math.isfinite(total_value):
+                        total_text = f"{total_value:.1f}"
+                    else:
+                        lines.append(f"- FAIL {name}: scan top score is not a finite number")
+                        ok = False
+            else:
+                lines.append(f"- FAIL {name}: scan top score is not numeric")
+                ok = False
             top_text = f"{top.get('label')} {total_text}"
         errors = scan.get("errors")
-        error_count = len(errors) if isinstance(errors, list) else 0
+        if not isinstance(errors, list):
+            lines.append(f"- FAIL {name}: scan errors is not a list")
+            ok = False
+            errors = []
+        error_count = len(errors)
         lines.append(
             f"- {name}: scanned={entry.get('scanned')}, eligible={entry.get('eligible')}, "
             f"top={top_text}, signals={signal_count}/{len(ranking)}, "
