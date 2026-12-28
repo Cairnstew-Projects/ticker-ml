@@ -266,24 +266,41 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
     if not suite_json.is_file():
         return [f"- FAIL suite artifact missing {suite_json}"], False
     try:
-        payload = json.loads(suite_json.read_text())
-    except json.JSONDecodeError as exc:
+        payload = json.loads(suite_json.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         return [f"- FAIL suite.json is not valid JSON: {exc}"], False
+    if not isinstance(payload, dict):
+        return [f"- FAIL suite.json is not a JSON object: {suite_json}"], False
     lines = [f"- artifact: {suite_dir}", f"- generated: {payload.get('created_at')}"]
     missing = sorted(SUITE_KEYS - set(payload))
     ok = not missing
     if missing:
         lines.append(f"- FAIL suite.json missing keys: {', '.join(missing)}")
+    universe = payload.get("universe", [])
+    universe_text = (
+        ", ".join(str(item) for item in universe) if isinstance(universe, list) else "(invalid)"
+    )
     lines.append(
         f"- profiles: {payload.get('profile_count')}, failed: {payload.get('failed')}, "
-        f"universe: {', '.join(payload.get('universe', [])) or '(none)'}, "
+        f"universe: {universe_text or '(none)'}, "
         f"timeframe: {payload.get('timeframe')}"
     )
     profiles = payload.get("profiles", [])
+    if not isinstance(profiles, list):
+        lines.append("- FAIL suite.json 'profiles' is not a list")
+        return lines, False
     saw_rank = False
     saw_signals = False
-    for entry in profiles:
-        name = entry.get("profile", "?")
+    for position, entry in enumerate(profiles, start=1):
+        if not isinstance(entry, dict):
+            lines.append(f"- FAIL profile entry {position} is not a JSON object")
+            ok = False
+            continue
+        name = entry.get("profile")
+        if not isinstance(name, str) or not name:
+            lines.append(f"- FAIL profile entry {position} has no valid profile name")
+            ok = False
+            continue
         if entry.get("error"):
             lines.append(f"- FAIL {name}: {entry['error']}")
             ok = False
@@ -300,7 +317,11 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
         if not (suite_dir / name / "scan.json").is_file():
             lines.append(f"- FAIL {name}: scan.json missing from artifact")
             ok = False
-        ranking = scan.get("ranking") or []
+        ranking = scan.get("ranking")
+        if not isinstance(ranking, list):
+            lines.append(f"- FAIL {name}: scan ranking is not a list")
+            ok = False
+            ranking = []
         if ranking:
             saw_rank = True
             signal_count = sum(
@@ -311,15 +332,18 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
         else:
             signal_count = 0
         top = ranking[0] if ranking else None
-        top_text = (
-            f"{top.get('label')} {top.get('score', {}).get('total', 0):.1f}"
-            if isinstance(top, dict)
-            else "-"
-        )
+        top_text = "-"
+        if isinstance(top, dict):
+            top_score = top.get("score")
+            total = top_score.get("total", 0) if isinstance(top_score, dict) else 0
+            total_text = f"{total:.1f}" if isinstance(total, (int, float)) else "-"
+            top_text = f"{top.get('label')} {total_text}"
+        errors = scan.get("errors")
+        error_count = len(errors) if isinstance(errors, list) else 0
         lines.append(
             f"- {name}: scanned={entry.get('scanned')}, eligible={entry.get('eligible')}, "
             f"top={top_text}, signals={signal_count}/{len(ranking)}, "
-            f"errors={len(scan.get('errors') or [])}"
+            f"errors={error_count}"
         )
         skipped = [
             rank.get("label")
@@ -332,7 +356,10 @@ def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
                     reason.split("(")[0].strip()
                     for rank in ranking
                     if isinstance(rank, dict)
-                    for reason in rank.get("reasons", [])
+                    for reason in (
+                        rank.get("reasons") if isinstance(rank.get("reasons"), list) else []
+                    )
+                    if isinstance(reason, str)
                 }
             )
             lines.append(

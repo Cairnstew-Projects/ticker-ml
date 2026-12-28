@@ -92,6 +92,13 @@ def test_load_signals_rejects_bad_json(tmp_path: Path) -> None:
         load_signals(path)
 
 
+def test_load_signals_rejects_invalid_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "signals.jsonl"
+    path.write_bytes(b"\xff\xfe\n")
+    with pytest.raises(DataContractError, match="readable UTF-8"):
+        load_signals(path)
+
+
 def test_align_aggregates_and_marks_missing() -> None:
     prices = _prices(
         ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"],

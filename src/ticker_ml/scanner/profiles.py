@@ -18,9 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import pandas as pd
-
 from .score import WEIGHT_PRESETS, ScoreWeights
+from .validation import validate_scan_bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,29 +46,17 @@ class ScanProfile:
             raise ValueError(f"{self.name}: strategy must not be empty")
         if not self.description.strip():
             raise ValueError(f"{self.name}: description must not be empty")
-        if self.lookback < 2:
-            raise ValueError(f"{self.name}: lookback must be at least 2")
-        if self.min_bars < self.lookback:
-            raise ValueError(f"{self.name}: min_bars must be at least lookback")
-        if self.reference_bars < self.min_bars:
-            raise ValueError(f"{self.name}: reference_bars must be at least min_bars")
-        if self.windows < 1:
-            raise ValueError(f"{self.name}: windows must be at least 1")
-        if self.min_dollar_volume is not None and self.min_dollar_volume < 0:
-            raise ValueError(f"{self.name}: min_dollar_volume must be non-negative")
-        if self.max_stale is not None:
-            try:
-                stale = pd.Timedelta(self.max_stale)
-            except ValueError as exc:
-                raise ValueError(
-                    f"{self.name}: max_stale is not a valid duration: {self.max_stale!r}"
-                ) from exc
-            if not stale > pd.Timedelta(0):
-                raise ValueError(f"{self.name}: max_stale must be a positive duration")
-        if self.shortlist is not None and self.shortlist < 1:
-            raise ValueError(f"{self.name}: shortlist must be at least 1")
-        if self.max_correlation is not None and not 0.0 <= self.max_correlation <= 1.0:
-            raise ValueError(f"{self.name}: max_correlation must be between 0 and 1")
+        validate_scan_bounds(
+            lookback=self.lookback,
+            min_bars=self.min_bars,
+            reference_bars=self.reference_bars,
+            windows=self.windows,
+            min_dollar_volume=self.min_dollar_volume,
+            max_stale=self.max_stale,
+            shortlist=self.shortlist,
+            max_correlation=self.max_correlation,
+            prefix=f"{self.name}: ",
+        )
 
     def spec_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for :class:`ticker_ml.scanner.ScanSpec`."""

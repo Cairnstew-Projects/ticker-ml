@@ -182,7 +182,11 @@ def load_signals(path: str | Path) -> pd.DataFrame:
     path = Path(path)
     if not path.is_file():
         raise DataContractError(f"signals file not found: {path}")
-    records = parse_signal_lines(path.read_text().splitlines(), source=str(path))
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DataContractError(f"{path}: not a readable UTF-8 JSONL file ({exc})") from exc
+    records = parse_signal_lines(text.splitlines(), source=str(path))
     return signals_from_records(records, source=str(path))
 
 

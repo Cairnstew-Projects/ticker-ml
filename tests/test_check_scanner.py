@@ -114,3 +114,18 @@ def test_check_scanner_flags_a_suite_artifact_with_no_signals(tmp_path: Path) ->
     text = report.read_text()
     assert "no scanned ticker has a signals file" in text
     assert "signals=0/" in text
+
+
+def test_check_scanner_rejects_non_object_suite_artifact(tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    shutil.copy(ROOT / "data" / "README.md", data / "README.md")
+    suite_dir = tmp_path / "suite"
+    suite_dir.mkdir()
+    (suite_dir / "suite.json").write_text("[]\n")
+    report = tmp_path / "preflight.md"
+    result = _run("--data-dir", str(data), "--suite-dir", str(suite_dir), "--out", str(report))
+    assert result.returncode == 0
+    assert "OVERALL: FAIL" in result.stdout
+    text = report.read_text()
+    assert "suite.json is not a JSON object" in text
