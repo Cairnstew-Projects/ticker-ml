@@ -310,6 +310,15 @@
           "ci": "green"
         }
       ]
+    },
+    "pr-35": {
+      "attempts": [
+        {
+          "issue": 35,
+          "at": "2026-12-28T03:02:34.54525595Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -661,6 +670,12 @@
       "at": "2026-12-28T01:02:18.115896025Z",
       "sha": "b15590e6ef65d8cc7f4a6501d60aa52ee45a4eb9",
       "ci": "green"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-35",
+      "issue": 35,
+      "at": "2026-12-28T03:02:34.54525595Z"
     }
   ]
 }
