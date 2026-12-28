@@ -52,8 +52,8 @@ class ScanSnapshot:
         if not path.is_file():
             raise TickerMLError(f"scan file not found: {path}")
         try:
-            payload = json.loads(path.read_text())
-        except json.JSONDecodeError as exc:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise TickerMLError(f"{path}: invalid JSON ({exc})") from exc
         if not isinstance(payload, dict):
             raise TickerMLError(f"{path}: expected a JSON object")

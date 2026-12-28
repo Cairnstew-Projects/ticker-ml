@@ -448,6 +448,16 @@ def test_compare_rejects_overflowing_score(tmp_path: Path) -> None:
         compare_scans(before, before)
 
 
+def test_compare_rejects_unreadable_scan_file(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    before = tmp_path / "before"
+    before.mkdir()
+    (before / "scan.json").write_bytes(b"\xff\xfe")
+    with pytest.raises(TickerMLError, match="invalid JSON"):
+        compare_scans(before, before)
+
+
 def test_scan_outputs_keep_as_of_quality_context_and_shortlist_context(tmp_path: Path) -> None:
     data = _canonical(tmp_path / "data", "AAA_USD")
     out = tmp_path / "scan"

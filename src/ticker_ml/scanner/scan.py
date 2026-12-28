@@ -8,8 +8,6 @@ when ``as_of`` is set.
 
 from __future__ import annotations
 
-import csv
-import json
 from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,11 +19,13 @@ import pandas as pd
 from ..config import Config, normalize_timeframe, slugify_ticker, utc_stamp
 from ..data.frames import align, load_prices, load_signals
 from ..errors import DataContractError, TickerMLError
+from .artifacts import write_scan_outputs
 from .diversify import ShortlistSelection, select_shortlist
 from .features import TickerFeatures, compute_features
 from .profiles import SCAN_PROFILES, profile_for
 from .render import scan_table
 from .score import ScoreComponents, ScoreStability, ScoreWeights, score_features
+from .validation import validate_scan_bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,31 +69,21 @@ class ScanSpec:
             raise ValueError(
                 f"unknown scan profile {self.profile!r}; choose from {sorted(SCAN_PROFILES)}"
             )
-        if self.lookback < 2:
-            raise ValueError("lookback must be at least 2")
-        if self.min_bars < self.lookback:
-            raise ValueError("min_bars must be at least lookback")
-        if self.reference_bars < self.min_bars:
-            raise ValueError("reference_bars must be at least min_bars")
         if not self.timeframe.strip():
             raise ValueError("timeframe must not be empty")
-        if self.min_dollar_volume is not None and self.min_dollar_volume < 0:
-            raise ValueError("min_dollar_volume must be non-negative")
         if self.top is not None and self.top < 1:
             raise ValueError("top must be at least 1")
-        if self.windows < 1:
-            raise ValueError("windows must be at least 1")
-        if self.shortlist is not None and self.shortlist < 1:
-            raise ValueError("shortlist must be at least 1")
-        if self.max_correlation is not None and not 0.0 <= self.max_correlation <= 1.0:
-            raise ValueError("max_correlation must be between 0 and 1")
-        if self.max_stale is not None:
-            try:
-                stale = pd.Timedelta(self.max_stale)
-            except ValueError as exc:
-                raise ValueError(f"max_stale is not a valid duration: {self.max_stale!r}") from exc
-            if not stale > pd.Timedelta(0):
-                raise ValueError("max_stale must be a positive duration")
+        stale = validate_scan_bounds(
+            lookback=self.lookback,
+            min_bars=self.min_bars,
+            reference_bars=self.reference_bars,
+            windows=self.windows,
+            min_dollar_volume=self.min_dollar_volume,
+            max_stale=self.max_stale,
+            shortlist=self.shortlist,
+            max_correlation=self.max_correlation,
+        )
+        if stale is not None:
             object.__setattr__(self, "max_stale", stale)
 
     @classmethod
@@ -383,92 +373,6 @@ def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | Non
     return _ScanEntry(rank=rank, returns=_lookback_returns(frame, spec.lookback))
 
 
-def _csv_number(value: float) -> str:
-    """CSV-friendly number: NaN becomes an empty cell, not the string ``nan``."""
-    if not np.isfinite(value):
-        return ""
-    return repr(float(value))
-
-
-def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
-    columns = [
-        "rank",
-        "label",
-        "eligible",
-        "score",
-        "reasons",
-        "liquidity",
-        "movement",
-        "trend",
-        "structure",
-        "news",
-        "quality",
-        "bars",
-        "last_close",
-        "median_dollar_volume",
-        "realized_vol_pct",
-        "trend_pct",
-        "autocorrelation",
-        "max_drawdown_pct",
-        "news_coverage",
-        "sentiment_mean",
-        "sentiment_intensity",
-        "ohlc_completeness",
-        "stability_windows",
-        "score_mean",
-        "score_std",
-        "score_min",
-        "score_max",
-        "start",
-        "end",
-        "lookback_bars",
-        "warnings",
-        "signals",
-    ]
-    with path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=columns)
-        writer.writeheader()
-        for position, rank in enumerate(ranks, start=1):
-            features = rank.features
-            stability = rank.stability
-            writer.writerow(
-                {
-                    "rank": position,
-                    "label": rank.label,
-                    "eligible": rank.eligible,
-                    "score": f"{rank.score.total:.2f}",
-                    "reasons": "; ".join(rank.reasons),
-                    "liquidity": f"{rank.score.liquidity:.3f}",
-                    "movement": f"{rank.score.movement:.3f}",
-                    "trend": f"{rank.score.trend:.3f}",
-                    "structure": f"{rank.score.structure:.3f}",
-                    "news": f"{rank.score.news:.3f}",
-                    "quality": f"{rank.score.quality:.3f}",
-                    "bars": features.bars,
-                    "last_close": _csv_number(features.last_close),
-                    "median_dollar_volume": _csv_number(features.median_dollar_volume),
-                    "realized_vol_pct": _csv_number(features.realized_vol_pct),
-                    "trend_pct": _csv_number(features.trend_pct),
-                    "autocorrelation": _csv_number(features.autocorrelation),
-                    "max_drawdown_pct": _csv_number(features.max_drawdown_pct),
-                    "news_coverage": _csv_number(features.news_coverage),
-                    "sentiment_mean": _csv_number(features.sentiment_mean),
-                    "sentiment_intensity": _csv_number(features.sentiment_intensity),
-                    "ohlc_completeness": _csv_number(features.ohlc_completeness),
-                    "stability_windows": stability.windows if stability is not None else "",
-                    "score_mean": (_csv_number(stability.mean) if stability is not None else ""),
-                    "score_std": (_csv_number(stability.std) if stability is not None else ""),
-                    "score_min": (_csv_number(stability.minimum) if stability is not None else ""),
-                    "score_max": (_csv_number(stability.maximum) if stability is not None else ""),
-                    "start": features.start.isoformat() if features.start is not None else "",
-                    "end": features.end.isoformat() if features.end is not None else "",
-                    "lookback_bars": features.lookback_bars,
-                    "warnings": "; ".join(features.warnings),
-                    "signals": rank.signals is not None,
-                }
-            )
-
-
 def run_scan(
     inputs: tuple[TickerInput, ...] | None = None,
     *,
@@ -531,7 +435,6 @@ def run_scan(
     run_dir = (
         Path(out_dir) if out_dir is not None else config.runs_dir / "scans" / f"scan-{utc_stamp()}"
     )
-    run_dir.mkdir(parents=True, exist_ok=True)
     created_at = datetime.now(UTC).isoformat()
     result = ScanResult(
         spec=spec,
@@ -543,10 +446,7 @@ def run_scan(
         as_of=as_of_text,
         shortlist=selection,
     )
-    (run_dir / "scan.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-    (run_dir / "shortlist.json").write_text(json.dumps(selection.to_dict(), indent=2) + "\n")
-    (run_dir / "shortlist.txt").write_text("".join(f"{label}\n" for label in selection.labels))
-    _write_csv(ordered, run_dir / "ranking.csv")
+    write_scan_outputs(run_dir, result)
     return result
 
 
