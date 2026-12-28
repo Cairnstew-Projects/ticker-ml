@@ -90,7 +90,9 @@
         {
           "issue": 33,
           "at": "2026-12-28T00:43:18.728579135Z",
-          "outcome": "pending"
+          "outcome": "merged",
+          "sha": "b15590e6ef65d8cc7f4a6501d60aa52ee45a4eb9",
+          "ci": "green"
         }
       ]
     },
@@ -651,6 +653,14 @@
       "fingerprint": "issue-33",
       "issue": 33,
       "at": "2026-12-28T00:43:18.728579135Z"
+    },
+    {
+      "type": "merge",
+      "fingerprint": "issue-33",
+      "issue": 33,
+      "at": "2026-12-28T01:02:18.115896025Z",
+      "sha": "b15590e6ef65d8cc7f4a6501d60aa52ee45a4eb9",
+      "ci": "green"
     }
   ]
 }
