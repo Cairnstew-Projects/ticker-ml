@@ -12,6 +12,7 @@ import numpy as np
 import torch
 
 from . import __version__
+from .baselines import score_baselines
 from .config import Config
 from .data.windows import WindowSpec
 from .errors import TickerMLError
@@ -25,7 +26,7 @@ from .pipelines import (
     run_demo,
     train_dataset,
 )
-from .render import metrics_block
+from .render import baselines_line, metrics_block
 from .scanner import (
     SCAN_PROFILES,
     ScanSpec,
@@ -162,6 +163,8 @@ def cmd_train(args: argparse.Namespace) -> int:
     )
     result = train_dataset(data, config, out_dir=args.out, name=args.name)
     _print_run(result)
+    print("\ntest reference baselines (fit on train):")
+    print(baselines_line(score_baselines(data.train, data.test)))
     return 0
 
 

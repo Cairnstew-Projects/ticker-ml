@@ -292,6 +292,41 @@ def test_train_exposes_split_fractions(tmp_path: Path, capsys: pytest.CaptureFix
     assert checkpoint.spec.test_fraction == 0.2
 
 
+def test_train_prints_reference_baselines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    series = make_series(SyntheticSpec(length=260, seed=6)).rename(columns={"value": "close"})
+    prices = save_prices(series, tmp_path / "prices.csv")
+    assert (
+        main(
+            [
+                "train",
+                "--prices",
+                str(prices),
+                "--features",
+                "close",
+                "--model",
+                "dense",
+                "--window",
+                "8",
+                "--epochs",
+                "1",
+                "--hidden",
+                "8",
+                "--batch-size",
+                "16",
+                "--out",
+                str(tmp_path / "run"),
+            ]
+        )
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "test reference baselines (fit on train):" in out
+    for label in ("drift=", "mean=", "ar1=", "linear="):
+        assert label in out
+
+
 def test_train_rejects_bad_split_fractions(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -20,7 +20,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
-from .baselines import fit_baselines, predict_baselines
+from .baselines import score_baselines
 from .config import utc_stamp
 from .data.windows import WindowedData, WindowSpec, make_split, validate_frame
 from .errors import DataContractError
@@ -30,7 +30,6 @@ from .metrics import (
     Metrics,
     MoveRegimeSkill,
     move_regime_skill,
-    skill_vs_naive,
 )
 from .render import fmt_number
 from .train import TrainConfig, train
@@ -473,20 +472,7 @@ def walk_forward(
     index = ordered.index
     for bound in bounds:
         data = _fold_data(ordered, window_spec, bound)
-        baseline_params = fit_baselines(data.train)
-        baseline_forecasts = predict_baselines(baseline_params, data.test)
-        baseline_skills = BaselineSkills(
-            drift_skill=skill_vs_naive(
-                data.test.y, baseline_forecasts.drift, data.test.last_observed
-            ),
-            mean_skill=skill_vs_naive(
-                data.test.y, baseline_forecasts.mean, data.test.last_observed
-            ),
-            ar1_skill=skill_vs_naive(data.test.y, baseline_forecasts.ar1, data.test.last_observed),
-            linear_skill=skill_vs_naive(
-                data.test.y, baseline_forecasts.linear, data.test.last_observed
-            ),
-        )
+        baseline_skills = score_baselines(data.train, data.test)
         for seed in seeds:
             run_dir = root / f"fold-{bound.index}-seed-{seed}"
             run = train(data, replace(config, seed=seed), run_dir)

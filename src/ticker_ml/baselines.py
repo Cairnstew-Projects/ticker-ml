@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .data.windows import Split
+from .metrics import BaselineSkills, skill_vs_naive
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,4 +115,15 @@ def predict_baselines(params: BaselineParams, split: Split) -> BaselineForecasts
         mean=mean,
         ar1=ar1,
         linear=linear,
+    )
+
+
+def score_baselines(train: Split, test: Split) -> BaselineSkills:
+    """Fit the reference rules on ``train`` and score their MAE skill on ``test``."""
+    forecasts = predict_baselines(fit_baselines(train), test)
+    return BaselineSkills(
+        drift_skill=skill_vs_naive(test.y, forecasts.drift, test.last_observed),
+        mean_skill=skill_vs_naive(test.y, forecasts.mean, test.last_observed),
+        ar1_skill=skill_vs_naive(test.y, forecasts.ar1, test.last_observed),
+        linear_skill=skill_vs_naive(test.y, forecasts.linear, test.last_observed),
     )
