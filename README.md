@@ -130,7 +130,10 @@ framing; `log` predicts `log(target / last_observed)` and reconstructs
 can be changed with `--train-fraction`, `--val-fraction`, and `--test-fraction`
 (they must sum to 1.0). `--weight-decay`, `--dropout`, and `--grad-clip` add
 regularisation. `--loss` selects `huber` (default), `mse`, or `mae`; `mae`
-optimises the same error used by the skill score.
+optimises the same error used by the skill score. A single-split `train` run
+also prints the drift, historical-mean, AR(1), and ridge-linear reference
+baselines fitted on train and scored on test, so the model is compared with
+trivial rules as well as persistence.
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn

@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ticker_ml.baselines import fit_baselines, predict_baselines
+from ticker_ml.baselines import fit_baselines, predict_baselines, score_baselines
 from ticker_ml.data.windows import Split
+from ticker_ml.metrics import skill_vs_naive
 from ticker_ml.pipelines import synthetic_dataset
 
 
@@ -49,6 +50,24 @@ def test_baselines_fit_on_train_only_and_predict_independently() -> None:
     )
     forecasts = predict_baselines(params, altered_test)
     assert not np.allclose(forecasts.ar1, predict_baselines(params, data.test).ar1)
+
+
+def test_score_baselines_reports_mae_skill_against_persistence() -> None:
+    data = synthetic_dataset(length=300, window=8)
+    skills = score_baselines(data.train, data.test)
+    forecasts = predict_baselines(fit_baselines(data.train), data.test)
+    assert skills.drift_skill == pytest.approx(
+        skill_vs_naive(data.test.y, forecasts.drift, data.test.last_observed)
+    )
+    assert skills.mean_skill == pytest.approx(
+        skill_vs_naive(data.test.y, forecasts.mean, data.test.last_observed)
+    )
+    assert skills.ar1_skill == pytest.approx(
+        skill_vs_naive(data.test.y, forecasts.ar1, data.test.last_observed)
+    )
+    assert skills.linear_skill == pytest.approx(
+        skill_vs_naive(data.test.y, forecasts.linear, data.test.last_observed)
+    )
 
 
 def test_constant_anchor_falls_back_to_mean_baseline() -> None:

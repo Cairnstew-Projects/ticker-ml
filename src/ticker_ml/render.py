@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from .metrics import Metrics
+from .metrics import BaselineSkills, Metrics
 
 
 def fmt_number(value: float, digits: int = 5) -> str:
@@ -27,6 +27,16 @@ def metrics_block(metrics: Metrics) -> str:
             f"skill sMAPE={fmt_number(metrics.skill_smape, 3)}",
             f"  direction={fmt_number(metrics.direction_accuracy * 100.0, 2)}%",
         ]
+    )
+
+
+def baselines_line(skills: BaselineSkills) -> str:
+    """One-line MAE skill of the reference baselines relative to persistence."""
+    return (
+        f"  drift={fmt_number(skills.drift_skill, 3)}  "
+        f"mean={fmt_number(skills.mean_skill, 3)}  "
+        f"ar1={fmt_number(skills.ar1_skill, 3)}  "
+        f"linear={fmt_number(skills.linear_skill, 3)}"
     )
 
 
@@ -58,4 +68,4 @@ def comparison_table(rows: Sequence[tuple[str, Metrics]]) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["comparison_table", "fmt_number", "metrics_block"]
+__all__ = ["baselines_line", "comparison_table", "fmt_number", "metrics_block"]

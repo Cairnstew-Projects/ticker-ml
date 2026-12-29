@@ -64,7 +64,9 @@ deliberately separate files; each accepts an optional dropout rate.
 
 AdamW + configurable loss (Huber by default, the lecture's choice), optional
 weight decay, dropout, and gradient clipping, early stopping on validation loss,
-best-state restore, then one evaluation per split. A run directory holds `model.pt` (state dict + spec +
+best-state restore, then one evaluation per split. `ticker-ml train` also fits
+the reference baselines on the training split and prints their MAE skill on the
+test split. A run directory holds `model.pt` (state dict + spec +
 normaliser), `metrics.json`, `history.json`, and `run.json` (versions, sample
 counts, parameter count).
 
