@@ -303,6 +303,9 @@ checkpoint tensors.
 - Windows are built inside each contiguous split, so no sample straddles a
   boundary.
 - Every metric block includes the persistence baseline. `skill > 0` is the bar.
+- `train` and `walk-forward` also report drift, historical-mean, AR(1), and
+  ridge-linear reference baselines fitted on train only, so persistence is not
+  the only comparator.
 - One split and one run are not an out-of-sample measurement. Report the spread
   across seeds before claiming an edge.
 
