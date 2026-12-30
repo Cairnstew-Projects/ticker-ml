@@ -85,6 +85,18 @@ def test_fetch_prices_rejects_option_like_ticker(
         fetch_prices("--timeframe", config=Config(data_dir=tmp_path))
 
 
+def test_fetch_prices_rejects_option_like_timeframe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(command: list[str], timeout: float) -> str:
+        raise AssertionError("external command must not run")
+
+    monkeypatch.setattr("ticker_ml.sources._run", fail)
+    monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
+    with pytest.raises(DataContractError, match="invalid timeframe"):
+        fetch_prices("BTC/USD", timeframe="--json", config=Config(data_dir=tmp_path))
+
+
 def test_fetch_signals_rejects_option_like_window(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

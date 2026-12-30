@@ -247,7 +247,7 @@ def fetch_prices(
     """Run ``tickerkit <ticker> --history --json`` and write a canonical CSV."""
     config = config or Config.from_env()
     ticker = _argument(ticker, field="ticker")
-    timeframe = normalize_timeframe(timeframe)
+    timeframe = _argument(normalize_timeframe(timeframe), field="timeframe")
     binary = resolve_tickerkit(config)
     command = [binary, ticker, "--history", "--timeframe", timeframe, "--json"]
     if start:
