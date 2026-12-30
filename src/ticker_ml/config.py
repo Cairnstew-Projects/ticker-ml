@@ -78,7 +78,15 @@ class Config:
     @classmethod
     def from_env(cls) -> Config:
         raw_timeout = os.environ.get("TICKER_ML_TIMEOUT")
-        timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
+        if raw_timeout:
+            try:
+                timeout = float(raw_timeout)
+            except ValueError as exc:
+                raise ValueError(
+                    f"TICKER_ML_TIMEOUT must be a positive finite number; got {raw_timeout!r}"
+                ) from exc
+        else:
+            timeout = DEFAULT_TIMEOUT_SECONDS
         return cls(
             data_dir=_path_from_env("TICKER_ML_DATA_DIR", DEFAULT_DATA_DIR),
             runs_dir=_path_from_env("TICKER_ML_RUNS_DIR", DEFAULT_RUNS_DIR),

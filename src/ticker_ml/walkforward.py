@@ -13,6 +13,7 @@ distribution across folds, not a single headline number.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
@@ -350,6 +351,11 @@ def _bootstrap_mean_ci(
     )
 
 
+def _finite_stat(values: np.ndarray, statistic: Callable[[np.ndarray], float]) -> float:
+    finite = values[np.isfinite(values)]
+    return float(statistic(finite)) if finite.size else float("nan")
+
+
 def _summary(
     results: tuple[FoldResult, ...],
     wf_spec: WalkForwardSpec,
@@ -372,7 +378,6 @@ def _summary(
     ar1_skills = np.array([r.baselines.ar1_skill for r in results], dtype=np.float64)
     linear_skills = np.array([r.baselines.linear_skill for r in results], dtype=np.float64)
 
-    finite_skills = skills[np.isfinite(skills)]
     ci95_skill_low, ci95_skill_high = _bootstrap_mean_ci(skills)
     ci95_skill_rmse_low, ci95_skill_rmse_high = _bootstrap_mean_ci(skills_rmse)
 
@@ -383,22 +388,6 @@ def _summary(
     model_beats_ar1 = _beat_rate_vs(ar1_skills)
     model_beats_linear = _beat_rate_vs(linear_skills)
 
-    def _median(values: np.ndarray) -> float:
-        finite = values[np.isfinite(values)]
-        return float(np.median(finite)) if finite.size else float("nan")
-
-    def _mean(values: np.ndarray) -> float:
-        finite = values[np.isfinite(values)]
-        return float(np.mean(finite)) if finite.size else float("nan")
-
-    def _min(values: np.ndarray) -> float:
-        finite = values[np.isfinite(values)]
-        return float(np.min(finite)) if finite.size else float("nan")
-
-    def _max(values: np.ndarray) -> float:
-        finite = values[np.isfinite(values)]
-        return float(np.max(finite)) if finite.size else float("nan")
-
     def _beat_rate(values: np.ndarray) -> float:
         finite = values[np.isfinite(values)]
         return float(np.mean(finite > 0.0)) if finite.size else float("nan")
@@ -407,41 +396,41 @@ def _summary(
         folds=wf_spec.folds,
         seeds=len(seeds),
         runs=len(results),
-        median_skill=_median(skills),
-        median_skill_rmse=_median(skills_rmse),
-        mean_skill_rmse=_mean(skills_rmse),
-        min_skill_rmse=_min(skills_rmse),
-        max_skill_rmse=_max(skills_rmse),
+        median_skill=_finite_stat(skills, np.median),
+        median_skill_rmse=_finite_stat(skills_rmse, np.median),
+        mean_skill_rmse=_finite_stat(skills_rmse, np.mean),
+        min_skill_rmse=_finite_stat(skills_rmse, np.min),
+        max_skill_rmse=_finite_stat(skills_rmse, np.max),
         beat_rate_rmse=_beat_rate(skills_rmse),
-        median_skill_smape=_median(skills_smape),
-        mean_skill_smape=_mean(skills_smape),
-        min_skill_smape=_min(skills_smape),
-        max_skill_smape=_max(skills_smape),
+        median_skill_smape=_finite_stat(skills_smape, np.median),
+        mean_skill_smape=_finite_stat(skills_smape, np.mean),
+        min_skill_smape=_finite_stat(skills_smape, np.min),
+        max_skill_smape=_finite_stat(skills_smape, np.max),
         beat_rate_smape=_beat_rate(skills_smape),
-        mean_skill=float(np.mean(finite_skills)) if finite_skills.size else float("nan"),
-        min_skill=float(np.min(finite_skills)) if finite_skills.size else float("nan"),
-        max_skill=float(np.max(finite_skills)) if finite_skills.size else float("nan"),
-        std_skill=float(np.std(finite_skills)) if finite_skills.size else float("nan"),
-        beat_rate=float(np.mean(finite_skills > 0.0)) if finite_skills.size else float("nan"),
+        mean_skill=_finite_stat(skills, np.mean),
+        min_skill=_finite_stat(skills, np.min),
+        max_skill=_finite_stat(skills, np.max),
+        std_skill=_finite_stat(skills, np.std),
+        beat_rate=_beat_rate(skills),
         ci95_skill_low=ci95_skill_low,
         ci95_skill_high=ci95_skill_high,
         ci95_skill_rmse_low=ci95_skill_rmse_low,
         ci95_skill_rmse_high=ci95_skill_rmse_high,
-        median_small_move_skill=_median(small_skills),
-        median_large_move_skill=_median(large_skills),
-        median_baseline_drift_skill=_median(drift_skills),
-        median_baseline_mean_skill=_median(mean_skills),
-        median_baseline_ar1_skill=_median(ar1_skills),
-        median_baseline_linear_skill=_median(linear_skills),
+        median_small_move_skill=_finite_stat(small_skills, np.median),
+        median_large_move_skill=_finite_stat(large_skills, np.median),
+        median_baseline_drift_skill=_finite_stat(drift_skills, np.median),
+        median_baseline_mean_skill=_finite_stat(mean_skills, np.median),
+        median_baseline_ar1_skill=_finite_stat(ar1_skills, np.median),
+        median_baseline_linear_skill=_finite_stat(linear_skills, np.median),
         model_beats_ar1=model_beats_ar1,
         model_beats_linear=model_beats_linear,
-        median_mae=_median(mae),
-        median_rmse=_median(rmse),
-        median_naive_rmse=_median(naive_rmse),
-        median_mape=_median(mape),
-        median_smape=_median(smape),
-        median_naive_smape=_median(naive_smape),
-        median_direction=_median(direction),
+        median_mae=_finite_stat(mae, np.median),
+        median_rmse=_finite_stat(rmse, np.median),
+        median_naive_rmse=_finite_stat(naive_rmse, np.median),
+        median_mape=_finite_stat(mape, np.median),
+        median_smape=_finite_stat(smape, np.median),
+        median_naive_smape=_finite_stat(naive_smape, np.median),
+        median_direction=_finite_stat(direction, np.median),
     )
 
 

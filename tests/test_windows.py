@@ -63,6 +63,8 @@ def test_spec_rejects_bad_fractions() -> None:
     with pytest.raises(ValueError):
         WindowSpec(window=5, train_fraction=0.8)
     with pytest.raises(ValueError):
+        WindowSpec(window=5, train_fraction=float("nan"))
+    with pytest.raises(ValueError):
         WindowSpec(window=0)
     with pytest.raises(ValueError):
         WindowSpec(features=("close", "close"))

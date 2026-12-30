@@ -8,6 +8,7 @@ exercised with no network and no fetched data.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -35,6 +36,9 @@ class SyntheticSpec:
     def __post_init__(self) -> None:
         if self.length < 10:
             raise ValueError("length must be at least 10")
+        numeric = (self.trend, self.amplitude, self.period, self.noise)
+        if not all(math.isfinite(value) for value in numeric):
+            raise ValueError("trend, amplitude, period, and noise must be finite numbers")
         if self.period <= 0:
             raise ValueError("period must be positive")
         if self.noise < 0:

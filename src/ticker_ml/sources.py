@@ -61,6 +61,20 @@ def _resolve(kind: str, configured: str | None, hint: str) -> str:
     return resolved
 
 
+def _argument(value: str, *, field: str) -> str:
+    """Reject external arguments that could be parsed as options or controls."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.startswith("-")
+        or any(char.isspace() or not char.isprintable() for char in value)
+    ):
+        raise DataContractError(
+            f"invalid {field} {value!r}: must be non-empty without whitespace or a leading '-'"
+        )
+    return value
+
+
 def resolve_tickerkit(config: Config | None = None) -> str:
     config = config or Config.from_env()
     return _resolve("tickerkit", config.tickerkit_bin, TICKERKIT_HINT)
@@ -232,13 +246,14 @@ def fetch_prices(
 ) -> FetchResult:
     """Run ``tickerkit <ticker> --history --json`` and write a canonical CSV."""
     config = config or Config.from_env()
-    timeframe = normalize_timeframe(timeframe)
+    ticker = _argument(ticker, field="ticker")
+    timeframe = _argument(normalize_timeframe(timeframe), field="timeframe")
     binary = resolve_tickerkit(config)
     command = [binary, ticker, "--history", "--timeframe", timeframe, "--json"]
     if start:
-        command += ["--start", start]
+        command += ["--start", _argument(start, field="start")]
     if end:
-        command += ["--end", end]
+        command += ["--end", _argument(end, field="end")]
 
     stdout = _run(command, config.timeout_seconds)
     try:
@@ -320,6 +335,10 @@ def fetch_signals(
     at the same file.
     """
     config = config or Config.from_env()
+    ticker = _argument(ticker, field="ticker")
+    start = _argument(start, field="start")
+    end = _argument(end, field="end")
+    granularity = _argument(granularity, field="granularity")
     binary = resolve_news_signals(config)
     command = [
         binary,

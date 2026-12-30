@@ -8,6 +8,7 @@ not truth. A high score means "worth a closer look", never "buy".
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -47,6 +48,8 @@ class ScoreWeights:
     def __post_init__(self) -> None:
         for name in SCORE_KEYS:
             value = getattr(self, name)
+            if not math.isfinite(value):
+                raise ValueError(f"weight {name!r} must be finite")
             if value < 0:
                 raise ValueError(f"weight {name!r} must be non-negative")
         total = sum(getattr(self, name) for name in SCORE_KEYS)

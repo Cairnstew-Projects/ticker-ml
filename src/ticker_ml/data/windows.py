@@ -8,6 +8,7 @@ leaks into a training input.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,7 +51,10 @@ class WindowSpec:
             raise ValueError("at least one feature is required")
         if len(set(self.features)) != len(self.features):
             raise ValueError(f"duplicate feature names: {self.features}")
-        total = self.train_fraction + self.val_fraction + self.test_fraction
+        fractions = (self.train_fraction, self.val_fraction, self.test_fraction)
+        if not all(math.isfinite(value) for value in fractions):
+            raise ValueError("split fractions must be finite numbers")
+        total = sum(fractions)
         if abs(total - 1.0) > 1e-6:
             raise ValueError(f"split fractions must sum to 1.0; got {total}")
         if min(self.train_fraction, self.val_fraction, self.test_fraction) <= 0:

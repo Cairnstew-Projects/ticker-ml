@@ -34,8 +34,11 @@ def validate_scan_bounds(
         raise ValueError(f"{prefix}reference_bars must be at least min_bars")
     if windows < 1:
         raise ValueError(f"{prefix}windows must be at least 1")
-    if min_dollar_volume is not None and min_dollar_volume < 0:
-        raise ValueError(f"{prefix}min_dollar_volume must be non-negative")
+    if min_dollar_volume is not None:
+        if not math.isfinite(min_dollar_volume):
+            raise ValueError(f"{prefix}min_dollar_volume must be finite")
+        if min_dollar_volume < 0:
+            raise ValueError(f"{prefix}min_dollar_volume must be non-negative")
     parsed_stale: pd.Timedelta | None = None
     if max_stale is not None:
         try:
