@@ -59,6 +59,44 @@ def _seeds_tuple(raw: str) -> tuple[int, ...]:
     return seeds
 
 
+def _add_forecast_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--prices", type=Path, required=True)
+    parser.add_argument("--signals", type=Path, default=None)
+    parser.add_argument("--model", choices=MODEL_NAMES, default="lstm")
+    parser.add_argument("--window", type=int, default=45)
+    parser.add_argument("--horizon", type=int, default=1)
+    parser.add_argument(
+        "--target",
+        default="close",
+        help="frame column to forecast; need not be one of --features (default close)",
+    )
+    parser.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
+    parser.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
+    parser.add_argument(
+        "--target-mode",
+        choices=TARGET_MODES,
+        default="delta",
+        help="target framing: level, delta, or log ratio from the last bar (default delta)",
+    )
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--patience", type=int, default=5)
+    parser.add_argument("--hidden", type=int, default=64)
+    parser.add_argument("--filters", type=int, default=32)
+    parser.add_argument("--kernel", type=int, default=7)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--weight-decay", type=float, default=0.0)
+    parser.add_argument("--dropout", type=float, default=0.0)
+    parser.add_argument("--grad-clip", type=float, default=0.0)
+    parser.add_argument(
+        "--loss",
+        choices=LOSS_NAMES,
+        default="huber",
+        help="training loss: huber (default), mse, or mae",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ticker-ml",
@@ -112,17 +150,7 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.set_defaults(func=cmd_inspect)
 
     train = sub.add_parser("train", help="train one model on canonical files")
-    train.add_argument("--prices", type=Path, required=True)
-    train.add_argument("--signals", type=Path, default=None)
-    train.add_argument("--model", choices=MODEL_NAMES, default="lstm")
-    train.add_argument("--window", type=int, default=45)
-    train.add_argument("--horizon", type=int, default=1)
-    train.add_argument(
-        "--target",
-        default="close",
-        help="frame column to forecast; need not be one of --features (default close)",
-    )
-    train.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
+    _add_forecast_options(train)
     train.add_argument(
         "--train-fraction",
         type=float,
@@ -141,31 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.15,
         help="chronological test split fraction (default 0.15)",
     )
-    train.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
-    train.add_argument(
-        "--target-mode",
-        choices=TARGET_MODES,
-        default="delta",
-        help="target framing: level, delta, or log ratio from the last bar (default delta)",
-    )
-    train.add_argument("--epochs", type=int, default=30)
-    train.add_argument("--batch-size", type=int, default=64)
-    train.add_argument("--learning-rate", type=float, default=1e-3)
-    train.add_argument("--patience", type=int, default=5)
     train.add_argument("--seed", type=int, default=42)
-    train.add_argument("--hidden", type=int, default=64)
-    train.add_argument("--filters", type=int, default=32)
-    train.add_argument("--kernel", type=int, default=7)
-    train.add_argument("--device", default="cpu")
-    train.add_argument("--weight-decay", type=float, default=0.0)
-    train.add_argument("--dropout", type=float, default=0.0)
-    train.add_argument("--grad-clip", type=float, default=0.0)
-    train.add_argument(
-        "--loss",
-        choices=LOSS_NAMES,
-        default="huber",
-        help="training loss: huber (default), mse, or mae",
-    )
     train.add_argument("--out", type=Path, default=None)
     train.add_argument("--name", default=None, help="run directory name under runs/")
     train.set_defaults(func=cmd_train)
@@ -174,24 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
         "walk-forward",
         help="train and score one model across contiguous walk-forward folds",
     )
-    walk.add_argument("--prices", type=Path, required=True)
-    walk.add_argument("--signals", type=Path, default=None)
-    walk.add_argument("--model", choices=MODEL_NAMES, default="lstm")
-    walk.add_argument("--window", type=int, default=45)
-    walk.add_argument("--horizon", type=int, default=1)
-    walk.add_argument(
-        "--target",
-        default="close",
-        help="frame column to forecast; need not be one of --features (default close)",
-    )
-    walk.add_argument("--features", type=_features_tuple, default=DEFAULT_FEATURES)
-    walk.add_argument("--frequency", default=None, help="floor frequency (default: infer)")
-    walk.add_argument(
-        "--target-mode",
-        choices=TARGET_MODES,
-        default="delta",
-        help="target framing: level, delta, or log ratio from the last bar (default delta)",
-    )
+    _add_forecast_options(walk)
     walk.add_argument("--folds", type=int, default=4)
     walk.add_argument("--val-bars", type=int, default=500)
     walk.add_argument("--min-train-bars", type=int, default=2000)
@@ -212,23 +199,6 @@ def build_parser() -> argparse.ArgumentParser:
         type=_seeds_tuple,
         default=(42,),
         help="comma-separated seeds to repeat every fold (default 42)",
-    )
-    walk.add_argument("--epochs", type=int, default=30)
-    walk.add_argument("--batch-size", type=int, default=64)
-    walk.add_argument("--learning-rate", type=float, default=1e-3)
-    walk.add_argument("--patience", type=int, default=5)
-    walk.add_argument("--hidden", type=int, default=64)
-    walk.add_argument("--filters", type=int, default=32)
-    walk.add_argument("--kernel", type=int, default=7)
-    walk.add_argument("--device", default="cpu")
-    walk.add_argument("--weight-decay", type=float, default=0.0)
-    walk.add_argument("--dropout", type=float, default=0.0)
-    walk.add_argument("--grad-clip", type=float, default=0.0)
-    walk.add_argument(
-        "--loss",
-        choices=LOSS_NAMES,
-        default="huber",
-        help="training loss: huber (default), mse, or mae",
     )
     walk.add_argument("--out", type=Path, default=None)
     walk.add_argument("--json", action="store_true", help="print the full payload as JSON")

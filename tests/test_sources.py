@@ -73,6 +73,30 @@ def test_fetch_prices_runs_tickerkit_and_writes_csv(
     assert load_prices(result.path)["close"].tolist() == [1.5, 2.0]
 
 
+def test_fetch_prices_rejects_option_like_ticker(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(command: list[str], timeout: float) -> str:
+        raise AssertionError("external command must not run")
+
+    monkeypatch.setattr("ticker_ml.sources._run", fail)
+    monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
+    with pytest.raises(DataContractError, match="invalid ticker"):
+        fetch_prices("--timeframe", config=Config(data_dir=tmp_path))
+
+
+def test_fetch_signals_rejects_option_like_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail(command: list[str], timeout: float) -> str:
+        raise AssertionError("external command must not run")
+
+    monkeypatch.setattr("ticker_ml.sources._run", fail)
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    with pytest.raises(DataContractError, match="invalid start"):
+        fetch_signals("BTC/USD", start="--from", end="2026-01-02", config=Config(data_dir=tmp_path))
+
+
 def test_fetch_prices_rejects_no_candles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: '{"series": []}')
     monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")

@@ -10,6 +10,7 @@ recomputes scores.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -62,7 +63,10 @@ class ScanSnapshot:
             raise TickerMLError(f"{path}: missing 'ranking' list")
         ranking: dict[str, RankSnapshot] = {}
         for position, row in enumerate(rows, start=1):
-            if not isinstance(row, dict) or "label" not in row:
+            if not isinstance(row, dict):
+                raise TickerMLError(f"{path}: ranking row {position} has no label")
+            label = row.get("label")
+            if not isinstance(label, str) or not label.strip():
                 raise TickerMLError(f"{path}: ranking row {position} has no label")
             score = row.get("score")
             if score is None:
@@ -75,15 +79,24 @@ class ScanSnapshot:
                 raise TickerMLError(
                     f"{path}: ranking row {position} has a non-numeric score"
                 ) from exc
+            if not math.isfinite(total):
+                raise TickerMLError(f"{path}: ranking row {position} has a non-finite score")
+            eligible = row.get("eligible", False)
+            if not isinstance(eligible, bool):
+                raise TickerMLError(f"{path}: ranking row {position} eligible is not a boolean")
             reasons = row.get("reasons") or ()
             if not isinstance(reasons, (list, tuple)):
                 raise TickerMLError(f"{path}: ranking row {position} reasons is not a list")
-            ranking[str(row["label"])] = RankSnapshot(
-                label=str(row["label"]),
+            if not all(isinstance(reason, str) for reason in reasons):
+                raise TickerMLError(f"{path}: ranking row {position} reasons must be strings")
+            if label in ranking:
+                raise TickerMLError(f"{path}: duplicate ranking label {label!r}")
+            ranking[label] = RankSnapshot(
+                label=label,
                 rank=position,
-                eligible=bool(row.get("eligible", False)),
+                eligible=eligible,
                 score=total,
-                reasons=tuple(str(reason) for reason in reasons),
+                reasons=tuple(reasons),
             )
         return cls(
             run_dir=folder,

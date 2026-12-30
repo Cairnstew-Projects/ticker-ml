@@ -60,3 +60,9 @@ def test_from_env_rejects_non_finite_timeout(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("TICKER_ML_TIMEOUT", "nan")
     with pytest.raises(ValueError):
         Config.from_env()
+
+
+def test_from_env_rejects_unparseable_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TICKER_ML_TIMEOUT", "soon")
+    with pytest.raises(ValueError, match="TICKER_ML_TIMEOUT"):
+        Config.from_env()

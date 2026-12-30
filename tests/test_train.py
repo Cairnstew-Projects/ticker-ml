@@ -17,6 +17,11 @@ def _tiny(length: int = 200, window: int = 10):
     return synthetic_dataset(length=length, window=window, seed=5)
 
 
+def test_train_config_rejects_non_finite_values() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        TrainConfig(learning_rate=float("nan"))
+
+
 def test_normalizer_fits_only_what_it_is_given() -> None:
     train_X = np.array([[[1.0], [2.0]], [[3.0], [4.0]]])
     train_y = np.array([1.5, 3.5])

@@ -24,7 +24,7 @@ def test_different_seeds_differ() -> None:
 
 
 def test_spec_validation() -> None:
-    for kwargs in ({"length": 5}, {"period": 0}, {"noise": -1}):
+    for kwargs in ({"length": 5}, {"period": 0}, {"noise": -1}, {"noise": float("nan")}):
         try:
             SyntheticSpec(**kwargs)
         except ValueError:

@@ -553,6 +553,32 @@ def test_compare_rejects_unreadable_scan_file(tmp_path: Path) -> None:
         compare_scans(before, before)
 
 
+def test_compare_rejects_malformed_ranking_rows(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    before = tmp_path / "before"
+    before.mkdir()
+    cases = (
+        ({"label": "AAA", "eligible": "false", "score": {"total": 1.0}}, "not a boolean"),
+        ({"label": "AAA", "score": {"total": float("nan")}}, "non-finite score"),
+        (
+            {
+                "ranking": [
+                    {"label": "AAA", "score": {"total": 1.0}},
+                    {"label": "AAA", "score": {"total": 2.0}},
+                ]
+            },
+            "duplicate ranking label",
+        ),
+    )
+    for payload, message in cases:
+        if "ranking" not in payload:
+            payload = {"ranking": [payload]}
+        (before / "scan.json").write_text(json.dumps(payload, allow_nan=True))
+        with pytest.raises(TickerMLError, match=message):
+            compare_scans(before, before)
+
+
 def test_scan_outputs_keep_as_of_quality_context_and_shortlist_context(tmp_path: Path) -> None:
     data = _canonical(tmp_path / "data", "AAA_USD")
     out = tmp_path / "scan"

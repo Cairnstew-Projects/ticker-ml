@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import platform
 import random
 from dataclasses import asdict, dataclass
@@ -74,6 +75,9 @@ class TrainConfig:
             raise ValueError("epochs must be at least 1")
         if self.batch_size < 1:
             raise ValueError("batch_size must be at least 1")
+        numeric = (self.learning_rate, self.weight_decay, self.dropout, self.grad_clip)
+        if not all(math.isfinite(value) for value in numeric):
+            raise ValueError("learning_rate, weight_decay, dropout, and grad_clip must be finite")
         if self.learning_rate <= 0:
             raise ValueError("learning_rate must be positive")
         if self.patience < 0:

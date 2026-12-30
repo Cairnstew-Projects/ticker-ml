@@ -149,6 +149,10 @@ def test_profile_validation_rejects_bad_fields() -> None:
         ScanProfile(**base, max_correlation=2.0)
     with pytest.raises(ValueError, match="min_dollar_volume"):
         ScanProfile(**base, min_dollar_volume=-1.0)
+    with pytest.raises(ValueError, match="min_dollar_volume"):
+        ScanProfile(**base, min_dollar_volume=float("nan"))
+    with pytest.raises(ValueError, match="finite"):
+        ScoreWeights(liquidity=float("nan"))
 
 
 def test_every_profile_builds_a_spec() -> None:

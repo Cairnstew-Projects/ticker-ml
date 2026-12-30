@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from ..render import fmt_number
+from .score import SCORE_KEYS
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .diversify import ShortlistSelection
@@ -14,30 +15,10 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from .suite import ScannerSuiteResult
 
 
-def _pct(value: float, digits: int = 0) -> str:
-    """Format a value that is already expressed in percent."""
+def _number(value: float, digits: int = 0) -> str:
     if value != value:  # NaN
         return "n/a"
     return f"{value:.{digits}f}"
-
-
-def _share(value: float) -> str:
-    """Format a 0-1 fraction as whole percent."""
-    if value != value:  # NaN
-        return "n/a"
-    return f"{value * 100.0:.0f}"
-
-
-def _component(value: float) -> str:
-    """Components are 0-1 internally; the table prints whole percent."""
-    return "n/a" if value != value else f"{value * 100.0:.0f}"
-
-
-def _stability(value: float) -> str:
-    """Score standard deviation across windows, or n/a when not computed."""
-    if value != value:  # NaN
-        return "n/a"
-    return f"{value:.1f}"
 
 
 def scan_table(
@@ -60,17 +41,17 @@ def scan_table(
         features = rank.features
         stability = rank.stability
         std = stability.std if stability is not None else float("nan")
-        stability_cell = f"{_stability(std):>4} " if show_stability else ""
+        stability_cell = f"{_number(std, 1):>4} " if show_stability else ""
         lines.append(
             f"{position:>3} {rank.label:<13} {score.total:>5.1f} "
             + stability_cell
-            + f"{_component(score.liquidity):>3} {_component(score.movement):>3} "
-            f"{_component(score.trend):>3} {_component(score.structure):>3} "
-            f"{_component(score.news):>3} {_component(score.quality):>3} "
+            + f"{_number(score.liquidity * 100.0):>3} {_number(score.movement * 100.0):>3} "
+            f"{_number(score.trend * 100.0):>3} {_number(score.structure * 100.0):>3} "
+            f"{_number(score.news * 100.0):>3} {_number(score.quality * 100.0):>3} "
             f"{fmt_number(features.last_close, 4):>12} "
-            f"{_pct(features.realized_vol_pct, 2):>6} "
-            f"{_pct(features.autocorrelation, 3):>6} "
-            f"{_share(features.news_coverage):>5} "
+            f"{_number(features.realized_vol_pct, 2):>6} "
+            f"{_number(features.autocorrelation, 3):>6} "
+            f"{_number(features.news_coverage * 100.0):>5} "
             f"{'ok' if rank.eligible else 'skip':>6}"
         )
 
@@ -79,11 +60,7 @@ def scan_table(
     if spec.profile is not None:
         lines.append(f"profile: {spec.profile}")
     lines.append(
-        "weights: "
-        + "  ".join(
-            f"{name}={getattr(weights, name):.2f}"
-            for name in ("liquidity", "movement", "trend", "structure", "news", "quality")
-        )
+        "weights: " + "  ".join(f"{name}={getattr(weights, name):.2f}" for name in SCORE_KEYS)
     )
     for rank in ranks:
         if not rank.eligible:
@@ -132,10 +109,7 @@ def profiles_table(profiles: Sequence[ScanProfile]) -> str:
     lines = [header, "-" * len(header)]
     for profile in profiles:
         weights = profile.weights
-        weight_cell = "/".join(
-            f"{getattr(weights, name):.2f}"
-            for name in ("liquidity", "movement", "trend", "structure", "news", "quality")
-        )
+        weight_cell = "/".join(f"{getattr(weights, name):.2f}" for name in SCORE_KEYS)
         lines.append(
             f"{profile.name:<16} {profile.strategy:<15} {profile.lookback:>4} "
             f"{profile.min_bars:>4} {profile.windows:>3} {_floor(profile.min_dollar_volume):>6} "
