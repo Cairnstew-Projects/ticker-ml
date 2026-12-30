@@ -381,6 +381,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     show = sub.add_parser("show", help="print a saved run's metrics")
     show.add_argument("--run", type=Path, required=True)
+    show.add_argument("--json", action="store_true", help="print the saved metrics as JSON")
     show.set_defaults(func=cmd_show)
 
     doctor = sub.add_parser("doctor", help="report versions, paths, and sibling CLIs")
