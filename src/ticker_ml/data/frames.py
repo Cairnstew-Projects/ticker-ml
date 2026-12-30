@@ -80,6 +80,8 @@ def load_prices(path: str | Path) -> pd.DataFrame:
     except (
         OSError,
         UnicodeDecodeError,
+        ValueError,
+        OverflowError,
         pd.errors.EmptyDataError,
         pd.errors.ParserError,
     ) as exc:

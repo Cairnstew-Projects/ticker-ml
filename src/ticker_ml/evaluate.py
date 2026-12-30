@@ -57,6 +57,7 @@ def load_checkpoint(run_dir: str | Path) -> Checkpoint:
     except (
         OSError,
         EOFError,
+        OverflowError,
         RuntimeError,
         TypeError,
         ValueError,
