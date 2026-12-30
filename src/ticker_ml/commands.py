@@ -40,11 +40,11 @@ from .scanner import (
     weights_for,
 )
 from .sources import available_sources, fetch_prices, fetch_signals
-from .train import TrainConfig
+from .train import RunResult, TrainConfig
 from .walkforward import WalkForwardSpec, walk_forward, walkforward_table
 
 
-def _print_run(result) -> None:  # type: ignore[no-untyped-def]
+def _print_run(result: RunResult) -> None:
     print(f"run: {result.run_dir}")
     print(f"model: {result.config.model}  parameters: {result.parameter_count}")
     for split in ("train", "val", "test"):

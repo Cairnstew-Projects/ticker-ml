@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pickle
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,15 @@ def load_checkpoint(run_dir: str | Path) -> Checkpoint:
             dropout=float(config.get("dropout", 0.0)),
         )
         model.load_state_dict(payload["state_dict"])
-    except Exception as exc:
+    except (
+        OSError,
+        EOFError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        KeyError,
+        pickle.UnpicklingError,
+    ) as exc:
         raise TickerMLError(f"{path}: invalid checkpoint ({exc})") from exc
     model.eval()
     return Checkpoint(
