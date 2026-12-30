@@ -36,6 +36,10 @@ chronological split with contiguous test folds:
   reports their median MAE skill and the fraction of runs where the model beats
   AR(1) and linear, so persistence is no longer the only comparator.
 
+A single-split `ticker-ml train` run also fits the same four reference baselines
+on its training split and prints their MAE skill on the test split after the
+model's metrics.
+
 ## Target framing
 
 `WindowSpec.target_mode` defaults to `"delta"`: the model predicts

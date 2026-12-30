@@ -115,7 +115,7 @@ The canonical file shapes are in [`data/README.md`](data/README.md).
 | `ticker-ml scan-suite` | run every registered scanner profile over one universe and write JSON results |
 | `ticker-ml predict --run DIR --prices FILE` | reload a run, score a split against naive, write CSV or print JSON metrics |
 | `ticker-ml profiles` | list the named scanner profiles and their strategy defaults |
-| `ticker-ml show --run DIR` | print a saved run's metrics |
+| `ticker-ml show --run DIR` | print a saved run's metrics (text or `--json`) |
 | `ticker-ml doctor` | versions, data/runs paths, sibling CLI availability |
 
 `ticker-ml train --help` lists the target, model, window, horizon, feature, split,
@@ -303,6 +303,9 @@ checkpoint tensors.
 - Windows are built inside each contiguous split, so no sample straddles a
   boundary.
 - Every metric block includes the persistence baseline. `skill > 0` is the bar.
+- `train` and `walk-forward` also report drift, historical-mean, AR(1), and
+  ridge-linear reference baselines fitted on train only, so persistence is not
+  the only comparator.
 - One split and one run are not an out-of-sample measurement. Report the spread
   across seeds before claiming an edge.
 
