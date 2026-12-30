@@ -121,6 +121,11 @@ def test_show_reads_metrics(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
     assert main(["show", "--run", str(run)]) == 0
     assert "skill=0.500" in capsys.readouterr().out
 
+    assert main(["show", "--run", str(run), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["test"]["skill_score"] == 0.5
+    assert payload["test"]["n"] == 3
+
 
 def test_predict_reloads_run_and_writes_csv(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
