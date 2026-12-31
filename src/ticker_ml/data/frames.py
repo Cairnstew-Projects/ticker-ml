@@ -51,6 +51,7 @@ VOLATILITY_WINDOW = 24
 VOLATILITY_LONG_WINDOW = 168
 EWMA_ALPHA = 0.06
 MOMENTUM_WINDOW = 24
+RSI_WINDOW = 14
 VOLUME_WINDOW = 24
 
 
@@ -315,10 +316,12 @@ def align(
 
     Additional causal price features are derived from the same trailing bars:
     ``close_log_return`` (log return from the previous bar), ``close_momentum_24``
-    (24-bar return), ``volume_zscore_24`` (trailing volume z-score, zero when
-    volume is missing), ``bar_range`` (``(high - low) / close``, zero when OHLC
-    is absent), and cyclic ``hour_sin`` / ``hour_cos`` plus ``day_sin`` /
-    ``day_cos``. Every feature at time ``t`` uses only bars at or before ``t``.
+    (24-bar return), ``close_rsi_14`` (14-bar relative strength index bounded to
+    ``[0, 100]``, neutral 50 before 14 bars or on a flat series),
+    ``volume_zscore_24`` (trailing volume z-score, zero when volume is missing),
+    ``bar_range`` (``(high - low) / close``, zero when OHLC is absent), and
+    cyclic ``hour_sin`` / ``hour_cos`` plus ``day_sin`` / ``day_cos``. Every
+    feature at time ``t`` uses only bars at or before ``t``.
     """
     if "close" not in prices.columns:
         raise DataContractError("prices frame has no 'close' column")
@@ -364,6 +367,14 @@ def align(
     bars["close_momentum_24"] = (
         bars["close"].pct_change(MOMENTUM_WINDOW).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     )
+    delta = bars["close"].diff()
+    avg_gain = delta.clip(lower=0.0).rolling(window=RSI_WINDOW, min_periods=RSI_WINDOW).mean()
+    avg_loss = (-delta).clip(lower=0.0).rolling(window=RSI_WINDOW, min_periods=RSI_WINDOW).mean()
+    relative_strength = avg_gain / avg_loss.replace(0.0, np.nan)
+    rsi = 100.0 - 100.0 / (1.0 + relative_strength)
+    rsi = rsi.mask((avg_loss == 0.0) & (avg_gain > 0.0), 100.0)
+    rsi = rsi.mask((avg_loss == 0.0) & (avg_gain == 0.0), 50.0)
+    bars["close_rsi_14"] = rsi.fillna(50.0)
     volume = pd.to_numeric(bars["volume"], errors="coerce")
     volume_mean = volume.rolling(window=VOLUME_WINDOW, min_periods=VOLUME_WINDOW).mean()
     volume_std = (
@@ -435,6 +446,7 @@ def align(
         "close_volatility_168",
         "close_ewma_volatility",
         "close_momentum_24",
+        "close_rsi_14",
         "volume_zscore_24",
         "bar_range",
         "hour_sin",
