@@ -148,7 +148,11 @@ def compute_features(
     volume = pd.to_numeric(window["volume"], errors="coerce")
     fallback_volume = (window["close"] * volume).replace([np.inf, -np.inf], np.nan)
     if "quote_volume" in window.columns:
-        quote_volume = pd.to_numeric(window["quote_volume"], errors="coerce")
+        quote_volume = pd.Series(
+            pd.to_numeric(window["quote_volume"], errors="coerce"),
+            index=window.index,
+            dtype="float64",
+        )
         quote_values = np.asarray(quote_volume, dtype=np.float64)
         quote_volume = quote_volume.where(np.isfinite(quote_values), np.nan)
         dollar_volume = quote_volume.where(quote_volume.notna(), fallback_volume)
