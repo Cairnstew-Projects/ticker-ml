@@ -84,6 +84,7 @@ timestamp:
 | `close_volatility_168` | trailing 168-bar population std of `close_return` |
 | `close_ewma_volatility` | sqrt of EWMA(alpha=0.06) of squared `close_return` |
 | `close_momentum_24` | trailing 24-bar return `close / close[-24] - 1` |
+| `close_rsi_14` | trailing 14-bar relative strength index in `[0, 100]` (50 when flat or before 14 bars) |
 | `volume_zscore_24` | trailing 24-bar volume z-score (0 when volume is missing) |
 | `bar_range` | `(high - low) / close` (0 when high/low are missing) |
 | `volume_missing` | 1 when the bar's `volume` input is missing, else 0 |
@@ -91,7 +92,7 @@ timestamp:
 | `hour_sin`, `hour_cos` | UTC hour of day as a unit-circle pair |
 | `day_sin`, `day_cos` | UTC day of week as a unit-circle pair |
 
-Missing inputs still become neutral zero in the derived values above rather
-than NaN; the causal `volume_missing` and `ohlc_missing` indicators keep them
-distinguishable from measured zeros. These columns are available to
+Missing inputs become neutral values (zero, or 50 for RSI) rather than NaN; the
+causal `volume_missing` and `ohlc_missing` indicators keep a missing input
+distinguishable from a measured zero. These columns are available to
 `--features` without changing the canonical prices CSV.

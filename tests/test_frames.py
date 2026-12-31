@@ -178,6 +178,7 @@ def test_align_price_features_are_causal() -> None:
         "close_volatility_168",
         "close_ewma_volatility",
         "close_momentum_24",
+        "close_rsi_14",
         "volume_zscore_24",
         "bar_range",
         "hour_sin",
@@ -203,6 +204,30 @@ def test_align_price_features_are_causal() -> None:
     neutral = align(close_only, None)
     assert neutral["volume_zscore_24"].tolist() == pytest.approx([0.0] * 40)
     assert neutral["bar_range"].tolist() == pytest.approx([0.0] * 40)
+
+
+def test_align_rsi_is_bounded_and_handles_extremes() -> None:
+    index = list(
+        pd.date_range("2026-01-01", periods=30, freq="h", tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+    rising = align(_prices(index, [100.0 + i for i in range(30)]), None)["close_rsi_14"]
+    assert rising.iloc[:14].tolist() == pytest.approx([50.0] * 14)
+    assert rising.iloc[14:].tolist() == pytest.approx([100.0] * 16)
+    assert ((rising >= 0.0) & (rising <= 100.0)).all()
+
+    flat = align(_prices(index, [100.0] * 30), None)["close_rsi_14"]
+    assert flat.tolist() == pytest.approx([50.0] * 30)
+
+    falling = align(_prices(index, [100.0 - i for i in range(30)]), None)["close_rsi_14"]
+    assert falling.iloc[14:].tolist() == pytest.approx([0.0] * 16)
+
+    closes = [100.0 + (i % 3) + 0.1 * i for i in range(30)]
+    mixed = align(_prices(index, closes), None)["close_rsi_14"]
+    deltas = np.diff(closes[-15:])
+    avg_gain = float(np.mean(np.clip(deltas, 0.0, None)))
+    avg_loss = float(np.mean(np.clip(-deltas, 0.0, None)))
+    expected = 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+    assert mixed.iloc[-1] == pytest.approx(expected)
 
 
 def test_align_without_signals_neutral_and_flagged() -> None:
