@@ -1,6 +1,15 @@
 {
   "v": 1,
   "fingerprints": {
+    "72ea5d46292827fc": {
+      "attempts": [
+        {
+          "issue": 44,
+          "at": "2026-12-31T01:27:31.164663767Z",
+          "outcome": "pending"
+        }
+      ]
+    },
     "flow-docs": {
       "attempts": [
         {
@@ -924,6 +933,12 @@
       "fingerprint": "pr-43",
       "issue": 43,
       "at": "2026-12-31T01:25:21.023807798Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "72ea5d46292827fc",
+      "issue": 44,
+      "at": "2026-12-31T01:27:31.164663767Z"
     }
   ]
 }
