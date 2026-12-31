@@ -146,19 +146,17 @@ def compute_features(
         warnings.append("too few returns for volatility/autocorrelation")
 
     volume = pd.to_numeric(window["volume"], errors="coerce")
-    fallback_volume = (window["close"] * volume).replace([np.inf, -np.inf], np.nan)
+    close_values = window["close"].to_numpy(dtype="float64")
+    volume_values = np.asarray(volume, dtype="float64")
+    dollar_values = close_values * volume_values
     if "quote_volume" in window.columns:
-        quote_volume = pd.to_numeric(window["quote_volume"], errors="coerce")
-        quote_values = np.asarray(quote_volume, dtype=np.float64)
-        quote_volume = quote_volume.where(np.isfinite(quote_values), np.nan)
-        dollar_volume = quote_volume.where(quote_volume.notna(), fallback_volume)
-    else:
-        dollar_volume = fallback_volume
-    priced_volume = dollar_volume.dropna()
+        quote_values = np.asarray(
+            pd.to_numeric(window["quote_volume"], errors="coerce"), dtype="float64"
+        )
+        dollar_values = np.where(np.isfinite(quote_values), quote_values, dollar_values)
+    finite_dollar = dollar_values[np.isfinite(dollar_values)]
     median_dollar_volume = (
-        _finite(float(np.median(priced_volume.to_numpy(dtype="float64"))))
-        if not priced_volume.empty
-        else float("nan")
+        _finite(float(np.median(finite_dollar))) if finite_dollar.size else float("nan")
     )
     if not np.isfinite(median_dollar_volume):
         warnings.append("volume unavailable; liquidity scores 0")
