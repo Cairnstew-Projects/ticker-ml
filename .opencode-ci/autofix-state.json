@@ -420,6 +420,15 @@
           "ci": "green"
         }
       ]
+    },
+    "pr-43": {
+      "attempts": [
+        {
+          "issue": 43,
+          "at": "2026-12-31T01:25:21.023807798Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -909,6 +918,12 @@
       "type": "attempt",
       "fingerprint": "flow-feature",
       "at": "2026-12-31T01:19:06.217670593Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-43",
+      "issue": 43,
+      "at": "2026-12-31T01:25:21.023807798Z"
     }
   ]
 }
