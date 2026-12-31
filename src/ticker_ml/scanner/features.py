@@ -151,7 +151,7 @@ def compute_features(
         quote_volume = pd.to_numeric(window["quote_volume"], errors="coerce")
         quote_values = np.asarray(quote_volume, dtype=np.float64)
         quote_volume = quote_volume.where(np.isfinite(quote_values), np.nan)
-        dollar_volume = quote_volume.where(quote_volume.notna(), fallback_volume)
+        dollar_volume = quote_volume.fillna(fallback_volume)
     else:
         dollar_volume = fallback_volume
     priced_volume = dollar_volume.dropna()
