@@ -109,6 +109,18 @@ def gate_universe(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
     low = _wave_frame(1100, phase=5.0, period=9.0, volume=1.0)
     save_prices(high, data / "HIGH_USD_1h_prices.csv")
     save_prices(low, data / "LOW_USD_1h_prices.csv")
+    for label, frame in (("HIGH_USD", high), ("LOW_USD", low)):
+        records = [
+            {
+                "ticker": label,
+                "timestamp": stamp.isoformat().replace("+00:00", "Z"),
+                "sentiment_score": 0.2,
+                "article_count": 1,
+                "novelty_flag": False,
+            }
+            for stamp in frame.index
+        ]
+        write_signals(records, data / f"{label}_signals.jsonl")
     return data, high.index[-1].isoformat()
 
 

@@ -70,11 +70,22 @@ def test_walk_forward_scores_each_fold_and_summarises(
     assert result.summary.runs == 4
     assert result.summary.folds == 2
     assert result.summary.seeds == 2
+    bounds = fold_bounds(len(price_frame), spec, wf_spec)
+    seen_manifests: set[tuple[int, str, str]] = set()
     for row in result.results:
         assert row.test_end > row.test_start
         assert row.test_start > row.train_end
         assert row.metrics.n > 0
         assert (row.run_dir / "metrics.json").is_file()
+        manifest = json.loads((row.run_dir / "run.json").read_text())
+        bound = bounds[row.fold]
+        assert manifest["input"]["rows"] == bound.test_end - bound.train_start
+        assert manifest["input"]["start"] == price_frame.index[bound.train_start].isoformat()
+        assert manifest["input"]["end"] == price_frame.index[bound.test_end - 1].isoformat()
+        seen_manifests.add(
+            (manifest["input"]["rows"], manifest["input"]["start"], manifest["input"]["end"])
+        )
+    assert len(seen_manifests) == wf_spec.folds
     skill_rmse = [row.metrics.skill_rmse for row in result.results]
     finite_skill_rmse = np.array([value for value in skill_rmse if np.isfinite(value)])
     assert result.summary.median_skill_rmse == pytest.approx(float(np.median(finite_skill_rmse)))
@@ -138,7 +149,13 @@ def test_walk_forward_scores_each_fold_and_summarises(
         "linear_skill",
     }
     assert len(payload["results"]) == 4
-    saved = json.loads((result.out_dir / "walkforward.json").read_text())
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard JSON constant: {value}")
+
+    saved = json.loads(
+        (result.out_dir / "walkforward.json").read_text(), parse_constant=reject_constant
+    )
     assert saved["summary"] == payload["summary"]
 
 

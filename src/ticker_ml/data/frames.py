@@ -5,6 +5,8 @@ Two files, both UTC-indexed and boring on purpose:
 ``<TICKER>_<timeframe>_prices.csv``
     ``timestamp,open,high,low,close,volume`` — ``timestamp`` is ISO-8601 UTC.
     Missing OHLC fields stay blank rather than being fabricated from ``close``.
+    Optional upstream liquidity fields ``quote_volume`` and ``trade_count``
+    are preserved when the producer emits them.
 
 ``<TICKER>_signals.jsonl``
     The canonical five-field ticker-news-signals record, one JSON object per
@@ -37,6 +39,21 @@ import pandas as pd
 from ..errors import DataContractError
 
 PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
+OPTIONAL_PRICE_COLUMNS = ("quote_volume", "trade_count")
+SIDECAR_SUMMARY_FIELDS = (
+    "ticker",
+    "timeframe",
+    "granularity",
+    "command",
+    "created_at",
+    "input_rows",
+    "rows",
+    "dropped_rows",
+    "missing_cells",
+    "candle_source",
+    "candle_series_kind",
+    "coverage",
+)
 SIGNAL_FIELDS = ("ticker", "timestamp", "sentiment_score", "article_count", "novelty_flag")
 OPTIONAL_SIGNAL_FIELDS = ("source_count", "sentiment_std", "scorer_std")
 SIGNAL_COLUMNS = (
@@ -93,12 +110,19 @@ def load_prices(path: str | Path) -> pd.DataFrame:
             f"{path}: expected at least 'timestamp' and 'close'; got columns {list(raw.columns)}"
         )
 
-    for column in (*PRICE_COLUMNS,):
+    for column in (*PRICE_COLUMNS, *OPTIONAL_PRICE_COLUMNS):
         if column in raw.columns:
             raw[column] = pd.to_numeric(raw[column], errors="coerce")
 
     raw["close"] = pd.to_numeric(raw["close"], errors="coerce")
-    frame = raw.loc[:, [c for c in (TIMESTAMP_COLUMN, *PRICE_COLUMNS) if c in raw.columns]].copy()
+    frame = raw.loc[
+        :,
+        [
+            c
+            for c in (TIMESTAMP_COLUMN, *PRICE_COLUMNS, *OPTIONAL_PRICE_COLUMNS)
+            if c in raw.columns
+        ],
+    ].copy()
     frame.index = _utc_index(frame.pop(TIMESTAMP_COLUMN), source=str(path))
     frame = frame.sort_index()
     frame = frame[~frame.index.duplicated(keep="last")]
@@ -108,7 +132,8 @@ def load_prices(path: str | Path) -> pd.DataFrame:
     for column in PRICE_COLUMNS:
         if column not in frame.columns:
             frame[column] = np.nan
-    return frame.loc[:, list(PRICE_COLUMNS)]
+    optional = [column for column in OPTIONAL_PRICE_COLUMNS if column in frame.columns]
+    return frame.loc[:, [*PRICE_COLUMNS, *optional]]
 
 
 def save_prices(frame: pd.DataFrame, path: str | Path) -> Path:
@@ -123,7 +148,7 @@ def save_prices(frame: pd.DataFrame, path: str | Path) -> Path:
         index = index.tz_localize("UTC")
     out.index = index.tz_convert("UTC")
     out.index.name = TIMESTAMP_COLUMN
-    columns = [c for c in PRICE_COLUMNS if c in out.columns]
+    columns = [c for c in (*PRICE_COLUMNS, *OPTIONAL_PRICE_COLUMNS) if c in out.columns]
     out.loc[:, columns].to_csv(path, date_format="%Y-%m-%dT%H:%M:%SZ")
     return path
 
@@ -251,6 +276,35 @@ def sidecar_path(path: str | Path) -> Path:
     return Path(path).with_suffix(".meta.json")
 
 
+def load_sidecar(path: str | Path) -> dict[str, Any] | None:
+    """Read a fetch sidecar, or ``None`` when the file has no sidecar.
+
+    A malformed sidecar raises :class:`DataContractError` instead of being
+    treated as absent provenance.
+    """
+    meta_path = sidecar_path(path)
+    if not meta_path.is_file():
+        return None
+    try:
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DataContractError(f"{meta_path}: not a readable JSON sidecar ({exc})") from exc
+    if not isinstance(payload, dict):
+        raise DataContractError(f"{meta_path}: sidecar must be a JSON object")
+    return payload
+
+
+def sidecar_summary(path: str | Path) -> dict[str, Any] | None:
+    """Compact provenance block for one canonical file's sidecar."""
+    meta = load_sidecar(path)
+    if meta is None:
+        return None
+    summary = {key: meta.get(key) for key in SIDECAR_SUMMARY_FIELDS}
+    summary["source"] = str(Path(path))
+    summary["meta_path"] = str(sidecar_path(path))
+    return summary
+
+
 def write_signals(records: Iterable[dict[str, Any]], path: str | Path) -> Path:
     """Validate and write canonical records to JSONL."""
     validated = [
@@ -322,6 +376,12 @@ def align(
     ``bar_range`` (``(high - low) / close``, zero when OHLC is absent), and
     cyclic ``hour_sin`` / ``hour_cos`` plus ``day_sin`` / ``day_cos``. Every
     feature at time ``t`` uses only bars at or before ``t``.
+
+    Missing inputs stay indistinguishable from measured zeros unless the
+    caller reads the causal ``volume_missing`` and ``ohlc_missing`` flags.
+    ``fill_missing_signals=False`` keeps absent signal fields as ``NaN``
+    instead of filling neutral values; the ``signals_missing`` flag is always
+    set. The default ``True`` preserves the neutral-fill contract.
     """
     if "close" not in prices.columns:
         raise DataContractError("prices frame has no 'close' column")
@@ -339,10 +399,14 @@ def align(
     bucket = frequency or infer_frequency(pd.DatetimeIndex(bars.index))
     bars.index = bars.index.floor(bucket)
     bars = bars[~bars.index.duplicated(keep="last")]
-    for column in ("high", "low", "volume"):
+    for column in ("open", "high", "low", "volume"):
         if column not in bars.columns:
             bars[column] = np.nan
 
+    volume_values = pd.to_numeric(bars["volume"], errors="coerce")
+    ohlc_values = bars.loc[:, ["open", "high", "low"]].apply(pd.to_numeric, errors="coerce")
+    bars["volume_missing"] = volume_values.isna().astype(float)
+    bars["ohlc_missing"] = ohlc_values.isna().any(axis=1).astype(float)
     bars["close_return"] = bars["close"].pct_change().replace([np.inf, -np.inf], np.nan)
     bars["close_return"] = bars["close_return"].fillna(0.0)
     log_ratio = bars["close"] / bars["close"].shift(1)
@@ -375,7 +439,7 @@ def align(
     rsi = rsi.mask((avg_loss == 0.0) & (avg_gain > 0.0), 100.0)
     rsi = rsi.mask((avg_loss == 0.0) & (avg_gain == 0.0), 50.0)
     bars["close_rsi_14"] = rsi.fillna(50.0)
-    volume = pd.to_numeric(bars["volume"], errors="coerce")
+    volume = volume_values
     volume_mean = volume.rolling(window=VOLUME_WINDOW, min_periods=VOLUME_WINDOW).mean()
     volume_std = (
         volume.rolling(window=VOLUME_WINDOW, min_periods=VOLUME_WINDOW)
@@ -422,17 +486,16 @@ def align(
         joined = bars.join(grouped, how="left")
         present = joined["sentiment_score"].notna()
         joined["signals_missing"] = (~present).astype(float)
-        joined["sentiment_score"] = joined["sentiment_score"].fillna(0.0)
-        joined["article_count"] = joined["article_count"].fillna(0.0)
-        joined["novelty_flag"] = joined["novelty_flag"].fillna(0.0)
+        if fill_missing_signals:
+            joined["sentiment_score"] = joined["sentiment_score"].fillna(0.0)
+            joined["article_count"] = joined["article_count"].fillna(0.0)
+            joined["novelty_flag"] = joined["novelty_flag"].fillna(0.0)
         bars = joined
     else:
-        bars["sentiment_score"] = 0.0
-        bars["article_count"] = 0.0
-        bars["novelty_flag"] = 0.0
-
-    if fill_missing_signals is False and "signals_missing" in bars.columns:
-        pass  # documented switch for callers that want to inspect the raw join
+        missing_value = 0.0 if fill_missing_signals else np.nan
+        bars["sentiment_score"] = missing_value
+        bars["article_count"] = missing_value
+        bars["novelty_flag"] = missing_value
 
     ordered = [
         "open",
@@ -449,6 +512,8 @@ def align(
         "close_rsi_14",
         "volume_zscore_24",
         "bar_range",
+        "volume_missing",
+        "ohlc_missing",
         "hour_sin",
         "hour_cos",
         "day_sin",
@@ -459,6 +524,9 @@ def align(
         "signals_missing",
     ]
     for column in OPTIONAL_SIGNAL_FIELDS:
+        if column in bars.columns:
+            ordered.append(column)
+    for column in OPTIONAL_PRICE_COLUMNS:
         if column in bars.columns:
             ordered.append(column)
     for column in ordered:

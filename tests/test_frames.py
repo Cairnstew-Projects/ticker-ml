@@ -11,8 +11,11 @@ from ticker_ml.data.frames import (
     align,
     infer_frequency,
     load_prices,
+    load_sidecar,
     load_signals,
     save_prices,
+    sidecar_path,
+    sidecar_summary,
     write_signals,
 )
 from ticker_ml.errors import DataContractError
@@ -59,6 +62,19 @@ def test_load_prices_rejects_missing_columns(tmp_path: Path) -> None:
     path.write_text("timestamp,volume\n2026-01-01T00:00:00Z,1\n")
     with pytest.raises(DataContractError):
         load_prices(path)
+
+
+def test_optional_price_columns_round_trip(tmp_path: Path) -> None:
+    frame = _prices(["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"], [10.0, 11.0])
+    frame["quote_volume"] = [1234.5, 2345.5]
+    frame["trade_count"] = [12.0, 34.0]
+    path = save_prices(frame, tmp_path / "prices.csv")
+    loaded = load_prices(path)
+    assert loaded["quote_volume"].tolist() == [1234.5, 2345.5]
+    assert loaded["trade_count"].tolist() == [12.0, 34.0]
+    core_only = _prices(["2026-01-01T00:00:00Z"], [10.0])
+    loaded_core = load_prices(save_prices(core_only, tmp_path / "core.csv"))
+    assert list(loaded_core.columns) == ["open", "high", "low", "close", "volume"]
 
 
 def test_signals_round_trip(tmp_path: Path) -> None:
@@ -219,6 +235,69 @@ def test_align_without_signals_neutral_and_flagged() -> None:
     frame = align(prices, None)
     assert frame["signals_missing"].tolist() == [1.0, 1.0]
     assert frame["sentiment_score"].tolist() == [0.0, 0.0]
+
+
+def test_align_missing_input_flags_stay_distinct_from_zero_values() -> None:
+    prices = _prices(
+        ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"],
+        [100.0, 101.0, 102.0],
+    )
+    prices.loc[prices.index[0], "volume"] = np.nan
+    prices.loc[prices.index[1], "high"] = np.nan
+    prices.loc[prices.index[2], "low"] = np.nan
+    frame = align(prices, None)
+    assert frame["volume_missing"].tolist() == [1.0, 0.0, 0.0]
+    assert frame["ohlc_missing"].tolist() == [0.0, 1.0, 1.0]
+    # Derived feature values remain the neutral zeros documented by the contract.
+    assert frame["volume_zscore_24"].tolist() == pytest.approx([0.0, 0.0, 0.0])
+    assert frame["bar_range"].iloc[0] == 0.0
+    assert frame["bar_range"].iloc[1] == 0.0
+
+
+def test_align_fill_missing_signals_false_keeps_raw_join() -> None:
+    prices = _prices(["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"], [10.0, 11.0])
+    signals = _signal("2026-01-01T01:30:00Z", 0.4, 2, True)
+    filled = align(prices, signals)
+    raw = align(prices, signals, fill_missing_signals=False)
+    assert filled["signals_missing"].tolist() == [1.0, 0.0]
+    assert filled["sentiment_score"].tolist() == pytest.approx([0.0, 0.4])
+    assert raw["signals_missing"].tolist() == [1.0, 0.0]
+    assert np.isnan(raw["sentiment_score"].iloc[0])
+    assert raw["sentiment_score"].iloc[1] == pytest.approx(0.4)
+    assert np.isnan(raw["article_count"].iloc[0])
+    no_signals = align(prices, None, fill_missing_signals=False)
+    assert np.isnan(no_signals["sentiment_score"]).all()
+    assert no_signals["signals_missing"].tolist() == [1.0, 1.0]
+
+
+def test_sidecar_summary_reads_and_rejects_malformed_metadata(tmp_path: Path) -> None:
+    prices = tmp_path / "AAA_USD_1h_prices.csv"
+    save_prices(_prices(["2026-01-01T00:00:00Z"], [10.0]), prices)
+    assert load_sidecar(prices) is None
+    assert sidecar_summary(prices) is None
+    meta = {
+        "ticker": "AAA/USD",
+        "timeframe": "1h",
+        "command": ["tickerkit", "AAA/USD", "--history"],
+        "rows": 1,
+        "dropped_rows": 0,
+        "missing_cells": {"volume": 0.0},
+        "candle_source": "consensus",
+        "coverage": {"fields": {"close": 1.0}},
+    }
+    sidecar_path(prices).write_text(json.dumps(meta))
+    summary = sidecar_summary(prices)
+    assert summary is not None
+    assert summary["rows"] == 1
+    assert summary["missing_cells"] == {"volume": 0.0}
+    assert summary["candle_source"] == "consensus"
+    assert summary["source"] == str(prices)
+    sidecar_path(prices).write_text("{not json}\n")
+    with pytest.raises(DataContractError, match="sidecar"):
+        sidecar_summary(prices)
+    sidecar_path(prices).write_text("[]\n")
+    with pytest.raises(DataContractError, match="JSON object"):
+        sidecar_summary(prices)
 
 
 def test_align_deduplicates_bar_timestamps() -> None:

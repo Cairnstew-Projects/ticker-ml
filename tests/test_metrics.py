@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -78,15 +79,56 @@ def test_metrics_round_trip() -> None:
 
 def test_from_dict_defaults_rmse_skill_to_nan_for_older_runs() -> None:
     legacy = evaluate([1.0, 2.0], [1.1, 1.9], [0.9, 2.1]).to_dict()
-    del legacy["naive_rmse"]
-    del legacy["skill_rmse"]
-    del legacy["naive_smape"]
-    del legacy["skill_smape"]
+    for key in (
+        "naive_rmse",
+        "skill_rmse",
+        "naive_smape",
+        "skill_smape",
+        "mape_n",
+        "smape_n",
+        "direction_n",
+    ):
+        del legacy[key]
     loaded = Metrics.from_dict(legacy)
     assert math.isnan(loaded.naive_rmse)
     assert math.isnan(loaded.skill_rmse)
     assert math.isnan(loaded.naive_smape)
     assert math.isnan(loaded.skill_smape)
+    assert loaded.mape_n is None
+    assert loaded.smape_n is None
+    assert loaded.direction_n is None
+
+
+def test_metrics_report_effective_sample_counts() -> None:
+    flat = evaluate([5.0, 5.0], [5.0, 5.0], [5.0, 5.0])
+    assert math.isnan(flat.direction_accuracy)
+    assert flat.direction_n == 0
+    assert flat.mape_n == 2
+    assert flat.smape_n == 2
+    zeros = evaluate([0.0, 0.0], [0.0, 0.0], [0.0, 0.0])
+    assert zeros.mape_n == 0
+    assert zeros.smape_n == 0
+    assert zeros.direction_n == 0
+    mixed = evaluate([0.0, 10.0, 20.0, 30.0], [0.0, 9.5, 19.5, 29.5], [0.0, 9.0, 19.0, 29.0])
+    assert mixed.mape_n == 3
+    assert mixed.smape_n == 3
+    assert mixed.direction_n == 3
+    assert "(n=3)" in metrics_block(mixed)
+
+
+def test_metrics_serialise_non_finite_values_as_strict_json_null() -> None:
+    metrics = evaluate([0.0, 0.0], [0.0, 0.0], [0.0, 0.0])
+    payload = metrics.to_dict()
+    assert payload["mape"] is None
+    assert payload["direction_accuracy"] is None
+    assert payload["mape_n"] == 0
+    encoded = json.dumps(payload, allow_nan=False)
+    assert "NaN" not in encoded
+    reloaded = Metrics.from_dict(json.loads(encoded))
+    assert math.isnan(reloaded.mape)
+    assert math.isnan(reloaded.direction_accuracy)
+    assert reloaded.mape_n == 0
+    assert reloaded.direction_n == 0
 
 
 def test_naive_smape_and_skill_are_reported() -> None:

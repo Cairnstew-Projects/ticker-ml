@@ -14,7 +14,8 @@ ticker-news-signals ─┘                    ├─ align ── windows ──
 
 `tickerkit` and `ticker-news-signals` are commands, not imports. `fetch_prices`
 runs `tickerkit <ticker> --history --json` and parses the consensus candles;
-`fetch_signals` runs `ticker-news-signals history` and parses its NDJSON. Both
+`fetch_signals` runs `ticker-news-signals history --extended --json` and reads
+the vectors plus producer coverage metadata from the JSON envelope. Both
 write the canonical files and return the parsed frame plus the command that
 produced it. A missing binary raises `SourceUnavailableError` with an install
 hint.
@@ -65,10 +66,12 @@ deliberately separate files; each accepts an optional dropout rate.
 AdamW + configurable loss (Huber by default, the lecture's choice), optional
 weight decay, dropout, and gradient clipping, early stopping on validation loss,
 best-state restore, then one evaluation per split. `ticker-ml train` also fits
-the reference baselines on the training split and prints their MAE skill on the
-test split. A run directory holds `model.pt` (state dict + spec +
-normaliser), `metrics.json`, `history.json`, and `run.json` (versions, sample
-counts, parameter count).
+the reference baselines on the training split, prints their MAE skill on the
+test split, and records them in `run.json` under `baselines`. A run directory
+holds `model.pt` (state dict + spec + normaliser), `metrics.json` (strict JSON,
+non-finite values as `null`), `history.json`, and `run.json` (versions, sample
+counts, parameter count, and compact `prices_meta`/`signals_meta` sidecar
+provenance under `input`).
 
 ## 7. Walk-forward evaluation (`walkforward.py`)
 
@@ -77,7 +80,8 @@ validation slice and a purge gap (`window + horizon` bars) between segments, fit
 the normaliser per fold on that fold's training slice only, retrains per seed,
 and reports the fold distribution (median/mean/range skill, beat rate,
 direction). `fold_bounds` is pure and testable; `walkforward_table` owns the
-text output.
+text output. Each fold's `run.json` records that fold's train..test slice
+bounds, not the whole dataset.
 
 Each run's test predictions are also scored by `metrics.move_regime_skill`
 (skill on small vs large actual moves, split at the realised-move median) and

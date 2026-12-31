@@ -15,6 +15,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .serialization import json_safe
+
 EPSILON = 1e-8
 
 
@@ -38,6 +40,14 @@ def rmse(y_true: ArrayLike, y_pred: ArrayLike) -> float:
     return float(np.sqrt(np.mean((true - pred) ** 2)))
 
 
+def _mape_mask(true: np.ndarray, *, eps: float = EPSILON) -> np.ndarray:
+    return np.abs(true) > eps
+
+
+def _smape_mask(true: np.ndarray, pred: np.ndarray, *, eps: float = EPSILON) -> np.ndarray:
+    return (np.abs(true) + np.abs(pred)) > eps
+
+
 def mape(y_true: ArrayLike, y_pred: ArrayLike, *, eps: float = EPSILON) -> float:
     """Mean absolute percentage error, skipping true values at/near zero.
 
@@ -46,7 +56,7 @@ def mape(y_true: ArrayLike, y_pred: ArrayLike, *, eps: float = EPSILON) -> float
     rather than silently substituting a fabricated denominator.
     """
     true, pred = _arrays(y_true, y_pred)
-    mask = np.abs(true) > eps
+    mask = _mape_mask(true, eps=eps)
     if not mask.any():
         return float("nan")
     return float(np.mean(np.abs((true[mask] - pred[mask]) / true[mask])) * 100.0)
@@ -56,7 +66,7 @@ def smape(y_true: ArrayLike, y_pred: ArrayLike, *, eps: float = EPSILON) -> floa
     """Symmetric MAPE in percent, bounded to ``[0, 200]``."""
     true, pred = _arrays(y_true, y_pred)
     denominator = np.abs(true) + np.abs(pred)
-    mask = denominator > eps
+    mask = _smape_mask(true, pred, eps=eps)
     if not mask.any():
         return float("nan")
     return float(np.mean(2.0 * np.abs(pred[mask] - true[mask]) / denominator[mask]) * 100.0)
@@ -77,26 +87,39 @@ class Metrics:
     skill_rmse: float = float("nan")
     naive_smape: float = float("nan")
     skill_smape: float = float("nan")
+    mape_n: int | None = None
+    smape_n: int | None = None
+    direction_n: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return json_safe(asdict(self))
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Metrics:
+        def _load_float(value: Any) -> float:
+            return float("nan") if value is None else float(value)
+
+        def _optional_int(key: str) -> int | None:
+            value = data.get(key)
+            return None if value is None else int(value)
+
         return cls(
             n=int(data["n"]),
-            mae=float(data["mae"]),
-            rmse=float(data["rmse"]),
-            mape=float(data["mape"]),
-            smape=float(data["smape"]),
-            naive_mae=float(data["naive_mae"]),
-            naive_mape=float(data["naive_mape"]),
-            skill_score=float(data["skill_score"]),
-            direction_accuracy=float(data["direction_accuracy"]),
-            naive_rmse=float(data.get("naive_rmse", float("nan"))),
-            skill_rmse=float(data.get("skill_rmse", float("nan"))),
-            naive_smape=float(data.get("naive_smape", float("nan"))),
-            skill_smape=float(data.get("skill_smape", float("nan"))),
+            mae=_load_float(data["mae"]),
+            rmse=_load_float(data["rmse"]),
+            mape=_load_float(data["mape"]),
+            smape=_load_float(data["smape"]),
+            naive_mae=_load_float(data["naive_mae"]),
+            naive_mape=_load_float(data["naive_mape"]),
+            skill_score=_load_float(data["skill_score"]),
+            direction_accuracy=_load_float(data["direction_accuracy"]),
+            naive_rmse=_load_float(data.get("naive_rmse", float("nan"))),
+            skill_rmse=_load_float(data.get("skill_rmse", float("nan"))),
+            naive_smape=_load_float(data.get("naive_smape", float("nan"))),
+            skill_smape=_load_float(data.get("skill_smape", float("nan"))),
+            mape_n=_optional_int("mape_n"),
+            smape_n=_optional_int("smape_n"),
+            direction_n=_optional_int("direction_n"),
         )
 
 
@@ -132,6 +155,9 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
     else:
         direction = float("nan")
 
+    mape_n = int(_mape_mask(true).sum())
+    smape_n = int(_smape_mask(true, pred).sum())
+    direction_n = int(moved.sum())
     return Metrics(
         n=int(true.size),
         mae=mae(true, pred),
@@ -146,6 +172,9 @@ def evaluate(y_true: ArrayLike, y_pred: ArrayLike, last_observed: ArrayLike) -> 
         skill_rmse=skill_rmse,
         naive_smape=naive_smape,
         skill_smape=skill_smape,
+        mape_n=mape_n,
+        smape_n=smape_n,
+        direction_n=direction_n,
     )
 
 
@@ -175,7 +204,7 @@ class BaselineSkills:
     linear_skill: float
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return json_safe(asdict(self))
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +223,7 @@ class MoveRegimeSkill:
     large_skill: float
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        return json_safe(asdict(self))
 
 
 def move_regime_skill(

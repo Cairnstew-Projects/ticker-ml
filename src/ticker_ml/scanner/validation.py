@@ -23,6 +23,7 @@ def validate_scan_bounds(
     max_stale: pd.Timedelta | str | None,
     shortlist: int | None,
     max_correlation: float | None,
+    min_news_coverage: float | None = None,
     prefix: str = "",
 ) -> pd.Timedelta | None:
     """Validate the knobs shared by ``ScanSpec`` and ``ScanProfile``."""
@@ -51,4 +52,9 @@ def validate_scan_bounds(
         raise ValueError(f"{prefix}shortlist must be at least 1")
     if max_correlation is not None and not 0.0 <= max_correlation <= 1.0:
         raise ValueError(f"{prefix}max_correlation must be between 0 and 1")
+    if min_news_coverage is not None:
+        if not math.isfinite(min_news_coverage):
+            raise ValueError(f"{prefix}min_news_coverage must be finite")
+        if not 0.0 <= min_news_coverage <= 1.0:
+            raise ValueError(f"{prefix}min_news_coverage must be between 0 and 1")
     return parsed_stale

@@ -51,6 +51,84 @@ def test_dense_training_writes_a_complete_run(tmp_path: Path) -> None:
     assert manifest["input"]["rows"] == len(data.frame)
     assert manifest["input"]["start"] == data.frame.index.min().isoformat()
     assert manifest["input"]["end"] == data.frame.index.max().isoformat()
+    assert manifest["input"]["prices_meta"] is None
+    assert manifest["input"]["signals_meta"] is None
+    assert set(manifest["baselines"]) == {
+        "drift_skill",
+        "mean_skill",
+        "ar1_skill",
+        "linear_skill",
+    }
+    assert all(np.isfinite(value) for value in manifest["baselines"].values())
+    assert manifest["baselines"] == result.baselines.to_dict()
+
+
+def test_training_artifacts_are_strict_json(tmp_path: Path) -> None:
+    data = _tiny()
+    result = train(
+        data,
+        TrainConfig(model="dense", epochs=1, hidden=8, batch_size=16, seed=1),
+        tmp_path / "strict",
+    )
+
+    def reject_constant(value: str) -> None:
+        raise ValueError(f"non-standard JSON constant: {value}")
+
+    for name in ("metrics.json", "run.json", "history.json"):
+        json.loads((result.run_dir / name).read_text(), parse_constant=reject_constant)
+
+
+def test_run_manifest_records_sidecar_provenance(tmp_path: Path) -> None:
+    from ticker_ml.data.frames import save_prices, sidecar_path, write_signals
+    from ticker_ml.data.windows import WindowSpec
+    from ticker_ml.pipelines import prepare_dataset
+    from ticker_ml.synthetic import SyntheticSpec, make_series
+
+    series = make_series(SyntheticSpec(length=200, seed=5)).rename(columns={"value": "close"})
+    prices_path = save_prices(series, tmp_path / "prices.csv")
+    records = [
+        {
+            "ticker": "SYN",
+            "timestamp": stamp.isoformat().replace("+00:00", "Z"),
+            "sentiment_score": 0.1,
+            "article_count": 1,
+            "novelty_flag": False,
+        }
+        for stamp in series.index[::2]
+    ]
+    signals_path = write_signals(records, tmp_path / "signals.jsonl")
+    sidecar_path(prices_path).write_text(
+        json.dumps(
+            {
+                "ticker": "SYN",
+                "timeframe": "1h",
+                "command": ["tickerkit", "SYN", "--history", "--json"],
+                "input_rows": 200,
+                "rows": 200,
+                "dropped_rows": 0,
+                "missing_cells": {"volume": 0.0},
+                "candle_source": "consensus",
+                "coverage": {"fields": {"close": 1.0}},
+            }
+        )
+    )
+    data = prepare_dataset(
+        prices_path,
+        signals_path,
+        spec=WindowSpec(window=10, horizon=1, features=("close",)),
+    )
+    result = train(
+        data,
+        TrainConfig(model="dense", epochs=1, hidden=8, batch_size=16, seed=1),
+        tmp_path / "provenance",
+    )
+    manifest = json.loads((result.run_dir / "run.json").read_text())
+    prices_meta = manifest["input"]["prices_meta"]
+    assert prices_meta["rows"] == 200
+    assert prices_meta["candle_source"] == "consensus"
+    assert prices_meta["missing_cells"] == {"volume": 0.0}
+    assert prices_meta["source"] == str(prices_path)
+    assert manifest["input"]["signals_meta"] is None
 
 
 def test_run_manifest_reports_input_coverage(tmp_path: Path) -> None:

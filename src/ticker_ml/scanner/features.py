@@ -124,6 +124,8 @@ def compute_features(
 
     The frame must already be aligned by :func:`ticker_ml.data.frames.align`;
     the scanner never re-implements the join or the return calculation.
+    Dollar volume prefers the producer's optional ``quote_volume`` field when
+    present and falls back to ``close * volume`` per row.
     """
     if lookback < 2:
         raise ValueError("lookback must be at least 2")
@@ -144,12 +146,17 @@ def compute_features(
         warnings.append("too few returns for volatility/autocorrelation")
 
     volume = pd.to_numeric(window["volume"], errors="coerce")
-    dollar_volume = (window["close"] * volume).replace([np.inf, -np.inf], np.nan)
-    priced_volume = dollar_volume.dropna()
+    close_values = window["close"].to_numpy(dtype="float64")
+    volume_values = np.asarray(volume, dtype="float64")
+    dollar_values = close_values * volume_values
+    if "quote_volume" in window.columns:
+        quote_values = np.asarray(
+            pd.to_numeric(window["quote_volume"], errors="coerce"), dtype="float64"
+        )
+        dollar_values = np.where(np.isfinite(quote_values), quote_values, dollar_values)
+    finite_dollar = dollar_values[np.isfinite(dollar_values)]
     median_dollar_volume = (
-        _finite(float(np.median(priced_volume.to_numpy(dtype="float64"))))
-        if not priced_volume.empty
-        else float("nan")
+        _finite(float(np.median(finite_dollar))) if finite_dollar.size else float("nan")
     )
     if not np.isfinite(median_dollar_volume):
         warnings.append("volume unavailable; liquidity scores 0")

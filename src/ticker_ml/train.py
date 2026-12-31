@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 import platform
 import random
@@ -18,12 +17,14 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+from .baselines import score_baselines
 from .data.scale import Normalizer
 from .data.targets import predictions_to_price, target_values
 from .data.windows import Split, WindowedData, WindowSpec
 from .errors import TrainError
-from .metrics import Metrics, evaluate
+from .metrics import BaselineSkills, Metrics, evaluate
 from .models import MODEL_NAMES, build_model, parameter_count
+from .serialization import dumps_strict
 
 LOSS_NAMES = ("huber", "mse", "mae")
 
@@ -125,6 +126,7 @@ class RunResult:
     model_path: Path
     normalizer: Normalizer
     parameter_count: int
+    baselines: BaselineSkills
 
     @property
     def test_metrics(self) -> Metrics:
@@ -326,9 +328,9 @@ def train(
         model_path,
     )
     (out / "metrics.json").write_text(
-        json.dumps({name: metric.to_dict() for name, metric in metrics.items()}, indent=2) + "\n"
+        dumps_strict({name: metric.to_dict() for name, metric in metrics.items()}) + "\n"
     )
-    (out / "history.json").write_text(json.dumps(history, indent=2) + "\n")
+    (out / "history.json").write_text(dumps_strict(history) + "\n")
     ordered_input = data.frame.sort_index()
     index = pd.DatetimeIndex(ordered_input.index)
     coverage: dict[str, Any] = {}
@@ -353,6 +355,7 @@ def train(
             "missing_rate": float(missing / values.size) if values.size else None,
         }
     coverage["features"] = feature_coverage
+    baseline_skills = score_baselines(data.train, data.test)
     manifest = {
         "created_at": datetime.now(UTC).isoformat(),
         "config": config.to_dict(),
@@ -364,7 +367,10 @@ def train(
             "end": index.max().isoformat() if len(index) else None,
             "sha256": hashlib.sha256(ordered_input.to_csv().encode("utf-8")).hexdigest(),
             "coverage": coverage,
+            "prices_meta": data.prices_meta,
+            "signals_meta": data.signals_meta,
         },
+        "baselines": baseline_skills.to_dict(),
         "train/val/test_samples": [len(data.train), len(data.val), len(data.test)],
         "best_epoch": best_epoch,
         "epochs_run": len(history["train_loss"]),
@@ -376,7 +382,7 @@ def train(
             "pandas": pd.__version__,
         },
     }
-    (out / "run.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (out / "run.json").write_text(dumps_strict(manifest) + "\n")
 
     return RunResult(
         run_dir=out,
@@ -388,4 +394,5 @@ def train(
         model_path=model_path,
         normalizer=normalizer,
         parameter_count=parameter_count(model),
+        baselines=baseline_skills,
     )

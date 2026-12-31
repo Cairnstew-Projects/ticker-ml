@@ -9,7 +9,14 @@ from typing import cast
 import pandas as pd
 
 from .config import Config, utc_stamp
-from .data.frames import PRICE_COLUMNS, align, infer_frequency, load_prices, load_signals
+from .data.frames import (
+    PRICE_COLUMNS,
+    align,
+    infer_frequency,
+    load_prices,
+    load_signals,
+    sidecar_summary,
+)
 from .data.windows import WindowedData, WindowSpec, build_windows
 from .render import comparison_table
 from .synthetic import SyntheticSpec, make_series
@@ -25,7 +32,12 @@ def _load_aligned(
     prices = load_prices(prices_path)
     signals = load_signals(signals_path) if signals_path is not None else None
     bucket = frequency or infer_frequency(pd.DatetimeIndex(prices.index))
-    return prices, align(prices, signals, frequency=bucket), bucket
+    frame = align(prices, signals, frequency=bucket)
+    frame.attrs["prices_meta"] = sidecar_summary(prices_path)
+    frame.attrs["signals_meta"] = (
+        sidecar_summary(signals_path) if signals_path is not None else None
+    )
+    return prices, frame, bucket
 
 
 def prepare_frame(

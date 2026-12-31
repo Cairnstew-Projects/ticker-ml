@@ -14,7 +14,7 @@ import pandas as pd
 import pytest
 
 from ticker_ml.cli import main
-from ticker_ml.data.frames import align, save_prices
+from ticker_ml.data.frames import align, load_prices, save_prices, sidecar_path
 from ticker_ml.scanner import (
     WEIGHT_PRESETS,
     ScanSpec,
@@ -94,6 +94,26 @@ def test_features_describe_a_trending_series() -> None:
     assert features.ohlc_completeness == 1.0
     assert features.news_coverage == 0.0
     assert "no news vectors" in " ".join(features.warnings)
+
+
+def test_quote_volume_is_preferred_with_close_times_volume_fallback() -> None:
+    prices = _prices(bars=100)
+    fallback = compute_features(align(prices, None), label="TEST", lookback=100)
+    expected_fallback = float(np.median(prices["close"] * prices["volume"]))
+    assert fallback.median_dollar_volume == pytest.approx(expected_fallback)
+    quoted_prices = prices.copy()
+    quoted_prices["quote_volume"] = 25_000_000.0
+    quoted = compute_features(align(quoted_prices, None), label="TEST", lookback=100)
+    assert quoted.median_dollar_volume == pytest.approx(25_000_000.0)
+    mixed_prices = quoted_prices.copy()
+    mixed_prices.loc[mixed_prices.index[::2], "quote_volume"] = np.nan
+    expected_mixed = np.where(
+        mixed_prices["quote_volume"].isna(),
+        mixed_prices["close"] * mixed_prices["volume"],
+        mixed_prices["quote_volume"],
+    )
+    mixed = compute_features(align(mixed_prices, None), label="TEST", lookback=100)
+    assert mixed.median_dollar_volume == pytest.approx(float(np.median(expected_mixed)))
 
 
 def test_missing_volume_scores_zero_liquidity_and_warns() -> None:
@@ -304,6 +324,52 @@ def test_run_scan_records_a_bad_file_instead_of_aborting(tmp_path: Path) -> None
     assert "not found" in result.errors[0].message
 
 
+def test_scan_artifacts_embed_sidecar_provenance(tmp_path: Path) -> None:
+    data = _canonical(tmp_path / "data", "AAA_USD", signals=False)
+    prices_path = data / "AAA_USD_1h_prices.csv"
+    sidecar_path(prices_path).write_text(
+        json.dumps(
+            {
+                "ticker": "AAA/USD",
+                "timeframe": "1h",
+                "command": ["tickerkit", "AAA/USD", "--history", "--json"],
+                "input_rows": 250,
+                "rows": 240,
+                "dropped_rows": 10,
+                "duplicate_rows": 10,
+                "missing_cells": {"volume": 0.0},
+                "candle_source": "consensus",
+                "candle_series_kind": "ohlcv",
+                "coverage": {"fields": {"close": 1.0}},
+            }
+        )
+    )
+    out = tmp_path / "scan"
+    run_scan(spec=ScanSpec(lookback=48, min_bars=48), data_dir=data, out_dir=out)
+    payload = json.loads((out / "scan.json").read_text())
+    rank = payload["ranking"][0]
+    meta = rank["prices_meta"]
+    assert meta["rows"] == 240
+    assert meta["dropped_rows"] == 10
+    assert meta["candle_source"] == "consensus"
+    assert meta["missing_cells"] == {"volume": 0.0}
+    assert meta["source"] == str(prices_path)
+    assert rank["signals_meta"] is None
+
+
+def test_malformed_sidecar_warns_instead_of_silently_defaulting(tmp_path: Path) -> None:
+    data = _canonical(tmp_path / "data", "AAA_USD", signals=False)
+    sidecar_path(data / "AAA_USD_1h_prices.csv").write_text("{not json}\n")
+    out = tmp_path / "scan"
+    result = run_scan(spec=ScanSpec(lookback=48, min_bars=48), data_dir=data, out_dir=out)
+    assert result.errors == ()
+    rank = result.ranks[0]
+    assert rank.prices_meta is None
+    assert any("prices sidecar unreadable" in warning for warning in rank.features.warnings)
+    payload = json.loads((out / "scan.json").read_text())
+    assert payload["ranking"][0]["prices_meta"] is None
+
+
 def test_as_of_cuts_the_frame(tmp_path: Path) -> None:
     data = _canonical(tmp_path / "data", "AAA_USD")
     cut = pd.Timestamp("2026-01-05T00:00:00Z")
@@ -373,6 +439,35 @@ def test_spec_validates_new_knobs() -> None:
         ScanSpec(max_correlation=1.5)
     with pytest.raises(ValueError, match="max_stale"):
         ScanSpec(max_stale="0h")
+    with pytest.raises(ValueError, match="min_news_coverage"):
+        ScanSpec(min_news_coverage=1.5)
+    with pytest.raises(ValueError, match="finite"):
+        ScanSpec(min_news_coverage=float("nan"))
+
+
+def test_news_profile_requires_observed_news_coverage(tmp_path: Path) -> None:
+    missing = _canonical(tmp_path / "no-signals", "AAA_USD", signals=False)
+    prices = load_prices(missing / "AAA_USD_1h_prices.csv")
+    as_of = prices.index[-1].isoformat()
+    skipped = run_scan(
+        spec=ScanSpec.from_profile("news"),
+        data_dir=missing,
+        out_dir=tmp_path / "scan-missing",
+        as_of=as_of,
+    )
+    rank = skipped.ranks[0]
+    assert rank.eligible is False
+    assert "news coverage 0% below floor 5%" in " ".join(rank.reasons)
+
+    complete = _canonical(tmp_path / "with-signals", "AAA_USD", signals=True)
+    eligible = run_scan(
+        spec=ScanSpec.from_profile("news"),
+        data_dir=complete,
+        out_dir=tmp_path / "scan-complete",
+        as_of=as_of,
+    )
+    assert eligible.ranks[0].eligible is True
+    assert eligible.ranks[0].features.news_coverage == pytest.approx(1.0)
 
 
 def test_freshness_gate_marks_stale_tickers_ineligible(tmp_path: Path) -> None:

@@ -119,6 +119,14 @@ class WindowedData:
     val: Split
     test: Split
     frame: pd.DataFrame
+    prices_meta: dict[str, Any] | None = None
+    signals_meta: dict[str, Any] | None = None
+
+
+def frame_meta(frame: pd.DataFrame, key: str) -> dict[str, Any] | None:
+    """Return one sidecar provenance block attached to an aligned frame."""
+    value = frame.attrs.get(key)
+    return value if isinstance(value, dict) else None
 
 
 def make_split(frame: pd.DataFrame, spec: WindowSpec, name: str = "split") -> Split:
@@ -207,4 +215,6 @@ def build_windows(frame: pd.DataFrame, spec: WindowSpec | None = None) -> Window
         val=make_split(slices["val"], spec, "val"),
         test=make_split(slices["test"], spec, "test"),
         frame=ordered,
+        prices_meta=frame_meta(frame, "prices_meta"),
+        signals_meta=frame_meta(frame, "signals_meta"),
     )
