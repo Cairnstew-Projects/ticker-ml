@@ -17,6 +17,29 @@ from ticker_ml.sources import (
 )
 
 
+def _signals_envelope(
+    records: list[dict],
+    *,
+    data_quality: dict | None = None,
+    series: list[dict] | None = None,
+    ticker: str = "BTC_USD",
+) -> str:
+    return json.dumps(
+        {
+            "schema": "ticker-news-signals/3",
+            "history": [
+                {
+                    "ticker": ticker,
+                    "granularity": "hour",
+                    "vectors": records,
+                    "series": [] if series is None else series,
+                    "data_quality": {} if data_quality is None else data_quality,
+                }
+            ],
+        }
+    )
+
+
 def _history_payload() -> dict:
     return {
         "consensus": {
@@ -73,6 +96,49 @@ def test_fetch_prices_runs_tickerkit_and_writes_csv(
     assert load_prices(result.path)["close"].tolist() == [1.5, 2.0]
 
 
+def test_fetch_prices_preserves_optional_liquidity_fields(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = {
+        "consensus": {
+            "candles": [
+                {
+                    "timestamp": "2026-01-01T00:00:00Z",
+                    "open": 1.0,
+                    "high": 2.0,
+                    "low": 0.5,
+                    "close": 1.5,
+                    "volume": 10.0,
+                    "quote_volume": 15_000.0,
+                    "trade_count": 42,
+                },
+                {
+                    "timestamp": "2026-01-01T01:00:00Z",
+                    "open": 1.5,
+                    "high": 2.5,
+                    "low": 1.0,
+                    "close": 2.0,
+                    "volume": 11.0,
+                    "quote_volume": 22_000.0,
+                    "trade_count": 51,
+                },
+            ]
+        }
+    }
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: json.dumps(payload))
+    monkeypatch.setattr("ticker_ml.sources.resolve_tickerkit", lambda config: "/fake/tickerkit")
+    result = fetch_prices(
+        "BTC/USD", timeframe="1h", start="2026-01-01", config=Config(data_dir=tmp_path)
+    )
+    loaded = load_prices(result.path)
+    assert loaded["quote_volume"].tolist() == [15_000.0, 22_000.0]
+    assert loaded["trade_count"].tolist() == [42.0, 51.0]
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    assert metadata["missing_cells"]["quote_volume"] == 0.0
+    assert metadata["missing_cells"]["trade_count"] == 0.0
+    assert "quote_volume" in metadata["coverage"]["fields"]
+
+
 def test_fetch_prices_rejects_option_like_ticker(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -116,12 +182,12 @@ def test_fetch_prices_rejects_no_candles(monkeypatch: pytest.MonkeyPatch, tmp_pa
         fetch_prices("BTC", config=Config(data_dir=tmp_path))
 
 
-def test_fetch_signals_parses_ndjson_and_writes(
+def test_fetch_signals_parses_history_envelope_and_writes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    lines = "\n".join(
-        json.dumps(record)
-        for record in (
+    commands: list[list[str]] = []
+    stdout = _signals_envelope(
+        [
             {
                 "ticker": "BTC_USD",
                 "timestamp": "2026-01-01T00:00:00Z",
@@ -136,17 +202,93 @@ def test_fetch_signals_parses_ndjson_and_writes(
                 "article_count": 1,
                 "novelty_flag": True,
             },
-        )
+        ]
     )
-    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: lines)
+
+    def fake_run(command: list[str], timeout: float) -> str:
+        commands.append(command)
+        return stdout
+
+    monkeypatch.setattr("ticker_ml.sources._run", fake_run)
     monkeypatch.setattr(
         "ticker_ml.sources.resolve_news_signals", lambda config: "/fake/ticker-news-signals"
     )
     config = Config(data_dir=tmp_path)
     result = fetch_signals("BTC/USD", start="2026-01-01", end="2026-01-02", config=config)
+    assert "--json" in commands[0]
     assert result.path == tmp_path / "BTC_USD_signals.jsonl"
     assert result.frame["sentiment_score"].tolist() == [0.1, -0.2]
     assert result.path.read_text().count("\n") == 2
+
+
+def test_fetch_signals_sidecar_preserves_producer_coverage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.25,
+        "article_count": 3,
+        "novelty_flag": False,
+    }
+    stdout = _signals_envelope(
+        [record],
+        data_quality={
+            "sources_used": ["wayback"],
+            "errors": [],
+            "articles_fetched": 3,
+        },
+        series=[
+            {
+                "source": "wayback",
+                "granularity": "hour",
+                "articles": [{}, {}],
+                "coverage": {
+                    "source": "wayback",
+                    "buckets": 1,
+                    "expected": 24,
+                    "missing": 23,
+                    "complete": False,
+                },
+                "provenance": {"tool": "ticker-news-signals"},
+            }
+        ],
+    )
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: stdout)
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    result = fetch_signals(
+        "BTC/USD", start="2026-01-01", end="2026-01-02", config=Config(data_dir=tmp_path)
+    )
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    producer = metadata["coverage"]["producer"]
+    assert producer["data_quality"]["sources_used"] == ["wayback"]
+    assert producer["data_quality"]["articles_fetched"] == 3
+    source = producer["series"][0]
+    assert source["source"] == "wayback"
+    assert source["article_count"] == 2
+    assert source["coverage"]["complete"] is False
+    assert source["coverage"]["missing"] == 23
+    assert source["provenance"] == {"tool": "ticker-news-signals"}
+
+
+def test_fetch_signals_sidecar_marks_unavailable_producer_metadata_as_null(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = {
+        "ticker": "BTC_USD",
+        "timestamp": "2026-01-01T00:00:00Z",
+        "sentiment_score": 0.25,
+        "article_count": 3,
+        "novelty_flag": False,
+    }
+    stdout = json.dumps({"history": [{"ticker": "BTC_USD", "vectors": [record]}]})
+    monkeypatch.setattr("ticker_ml.sources._run", lambda command, timeout: stdout)
+    monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
+    result = fetch_signals(
+        "BTC/USD", start="2026-01-01", end="2026-01-02", config=Config(data_dir=tmp_path)
+    )
+    metadata = json.loads(sidecar_path(result.path).read_text())
+    assert metadata["coverage"]["producer"] == {"data_quality": None, "series": None}
 
 
 def test_fetch_signals_rejects_empty_output(
@@ -190,7 +332,10 @@ def test_fetch_signals_rejects_bad_record_before_writing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(
-        "ticker_ml.sources._run", lambda command, timeout: '{"timestamp": "2026-01-01T00:00:00Z"}\n'
+        "ticker_ml.sources._run",
+        lambda command, timeout: _signals_envelope(
+            [{"timestamp": "2026-01-01T00:00:00Z"}], ticker="BTC"
+        ),
     )
     monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
     with pytest.raises(DataContractError, match="missing field"):
@@ -218,7 +363,8 @@ def test_fetch_signals_rejects_wrong_ticker_before_writing(
         "novelty_flag": False,
     }
     monkeypatch.setattr(
-        "ticker_ml.sources._run", lambda command, timeout: json.dumps(record) + "\n"
+        "ticker_ml.sources._run",
+        lambda command, timeout: _signals_envelope([record], ticker="ETH_USD"),
     )
     monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
     with pytest.raises(DataContractError, match="does not match requested ticker"):
@@ -246,13 +392,14 @@ def test_fetch_signals_requests_extended_and_preserves_optional_fields(
 
     def fake_run(command: list[str], timeout: float) -> str:
         commands.append(command)
-        return json.dumps(record) + "\n"
+        return _signals_envelope([record])
 
     monkeypatch.setattr("ticker_ml.sources._run", fake_run)
     monkeypatch.setattr("ticker_ml.sources.resolve_news_signals", lambda config: "/fake/tns")
     config = Config(data_dir=tmp_path)
     result = fetch_signals("BTC/USD", start="2026-01-01", end="2026-01-02", config=config)
     assert "--extended" in commands[0]
+    assert "--json" in commands[0]
     loaded = load_signals(result.path)
     assert loaded["source_count"].tolist() == [4.0]
     assert loaded["sentiment_std"].tolist() == pytest.approx([0.12])

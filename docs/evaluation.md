@@ -37,8 +37,12 @@ chronological split with contiguous test folds:
   AR(1) and linear, so persistence is no longer the only comparator.
 
 A single-split `ticker-ml train` run also fits the same four reference baselines
-on its training split and prints their MAE skill on the test split after the
-model's metrics.
+on its training split, prints their MAE skill on the test split after the
+model's metrics, and records them in `run.json` under `baselines`. Each fold's
+`run.json` describes that fold's own train..test input slice. `Metrics` carries
+`mape_n`, `smape_n`, and `direction_n` effective counts alongside `n`, and
+`metrics.json`/`walkforward.json` are strict JSON: undefined values are written
+as `null` and restored to `NaN` when a run is loaded.
 
 ## Target framing
 

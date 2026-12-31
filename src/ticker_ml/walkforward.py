@@ -12,7 +12,6 @@ distribution across folds, not a single headline number.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -23,7 +22,7 @@ import pandas as pd
 
 from .baselines import score_baselines
 from .config import utc_stamp
-from .data.windows import WindowedData, WindowSpec, make_split, validate_frame
+from .data.windows import WindowedData, WindowSpec, frame_meta, make_split, validate_frame
 from .errors import DataContractError
 from .evaluate import load_checkpoint, predict_split
 from .metrics import (
@@ -33,6 +32,7 @@ from .metrics import (
     move_regime_skill,
 )
 from .render import fmt_number
+from .serialization import dumps_strict, json_safe
 from .train import TrainConfig, train
 
 BOOTSTRAP_ITERATIONS = 2000
@@ -168,7 +168,9 @@ def _fold_data(
         train=train_split,
         val=val_split,
         test=test_split,
-        frame=ordered,
+        frame=ordered.iloc[bounds.train_start : bounds.test_end],
+        prices_meta=frame_meta(ordered, "prices_meta"),
+        signals_meta=frame_meta(ordered, "signals_meta"),
     )
 
 
@@ -191,23 +193,25 @@ class FoldResult:
     run_dir: Path
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "fold": self.fold,
-            "seed": self.seed,
-            "train_start": self.train_start.isoformat(),
-            "train_end": self.train_end.isoformat(),
-            "val_start": self.val_start.isoformat(),
-            "val_end": self.val_end.isoformat(),
-            "test_start": self.test_start.isoformat(),
-            "test_end": self.test_end.isoformat(),
-            "train_bars": self.train_bars,
-            "val_bars": self.val_bars,
-            "test_bars": self.test_bars,
-            "metrics": self.metrics.to_dict(),
-            "regimes": self.regimes.to_dict(),
-            "baselines": self.baselines.to_dict(),
-            "run_dir": str(self.run_dir),
-        }
+        return json_safe(
+            {
+                "fold": self.fold,
+                "seed": self.seed,
+                "train_start": self.train_start.isoformat(),
+                "train_end": self.train_end.isoformat(),
+                "val_start": self.val_start.isoformat(),
+                "val_end": self.val_end.isoformat(),
+                "test_start": self.test_start.isoformat(),
+                "test_end": self.test_end.isoformat(),
+                "train_bars": self.train_bars,
+                "val_bars": self.val_bars,
+                "test_bars": self.test_bars,
+                "metrics": self.metrics.to_dict(),
+                "regimes": self.regimes.to_dict(),
+                "baselines": self.baselines.to_dict(),
+                "run_dir": str(self.run_dir),
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,46 +260,48 @@ class WalkForwardSummary:
         return self.beat_rate_rmse
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "folds": self.folds,
-            "seeds": self.seeds,
-            "runs": self.runs,
-            "median_skill": self.median_skill,
-            "median_skill_rmse": self.median_skill_rmse,
-            "mean_skill_rmse": self.mean_skill_rmse,
-            "min_skill_rmse": self.min_skill_rmse,
-            "max_skill_rmse": self.max_skill_rmse,
-            "beat_rate_rmse": self.beat_rate_rmse,
-            "median_skill_smape": self.median_skill_smape,
-            "mean_skill_smape": self.mean_skill_smape,
-            "min_skill_smape": self.min_skill_smape,
-            "max_skill_smape": self.max_skill_smape,
-            "beat_rate_smape": self.beat_rate_smape,
-            "mean_skill": self.mean_skill,
-            "min_skill": self.min_skill,
-            "max_skill": self.max_skill,
-            "std_skill": self.std_skill,
-            "beat_rate": self.beat_rate,
-            "ci95_skill_low": self.ci95_skill_low,
-            "ci95_skill_high": self.ci95_skill_high,
-            "ci95_skill_rmse_low": self.ci95_skill_rmse_low,
-            "ci95_skill_rmse_high": self.ci95_skill_rmse_high,
-            "median_small_move_skill": self.median_small_move_skill,
-            "median_large_move_skill": self.median_large_move_skill,
-            "median_baseline_drift_skill": self.median_baseline_drift_skill,
-            "median_baseline_mean_skill": self.median_baseline_mean_skill,
-            "median_baseline_ar1_skill": self.median_baseline_ar1_skill,
-            "median_baseline_linear_skill": self.median_baseline_linear_skill,
-            "model_beats_ar1": self.model_beats_ar1,
-            "model_beats_linear": self.model_beats_linear,
-            "median_mae": self.median_mae,
-            "median_rmse": self.median_rmse,
-            "median_naive_rmse": self.median_naive_rmse,
-            "median_mape": self.median_mape,
-            "median_smape": self.median_smape,
-            "median_naive_smape": self.median_naive_smape,
-            "median_direction": self.median_direction,
-        }
+        return json_safe(
+            {
+                "folds": self.folds,
+                "seeds": self.seeds,
+                "runs": self.runs,
+                "median_skill": self.median_skill,
+                "median_skill_rmse": self.median_skill_rmse,
+                "mean_skill_rmse": self.mean_skill_rmse,
+                "min_skill_rmse": self.min_skill_rmse,
+                "max_skill_rmse": self.max_skill_rmse,
+                "beat_rate_rmse": self.beat_rate_rmse,
+                "median_skill_smape": self.median_skill_smape,
+                "mean_skill_smape": self.mean_skill_smape,
+                "min_skill_smape": self.min_skill_smape,
+                "max_skill_smape": self.max_skill_smape,
+                "beat_rate_smape": self.beat_rate_smape,
+                "mean_skill": self.mean_skill,
+                "min_skill": self.min_skill,
+                "max_skill": self.max_skill,
+                "std_skill": self.std_skill,
+                "beat_rate": self.beat_rate,
+                "ci95_skill_low": self.ci95_skill_low,
+                "ci95_skill_high": self.ci95_skill_high,
+                "ci95_skill_rmse_low": self.ci95_skill_rmse_low,
+                "ci95_skill_rmse_high": self.ci95_skill_rmse_high,
+                "median_small_move_skill": self.median_small_move_skill,
+                "median_large_move_skill": self.median_large_move_skill,
+                "median_baseline_drift_skill": self.median_baseline_drift_skill,
+                "median_baseline_mean_skill": self.median_baseline_mean_skill,
+                "median_baseline_ar1_skill": self.median_baseline_ar1_skill,
+                "median_baseline_linear_skill": self.median_baseline_linear_skill,
+                "model_beats_ar1": self.model_beats_ar1,
+                "model_beats_linear": self.model_beats_linear,
+                "median_mae": self.median_mae,
+                "median_rmse": self.median_rmse,
+                "median_naive_rmse": self.median_naive_rmse,
+                "median_mape": self.median_mape,
+                "median_smape": self.median_smape,
+                "median_naive_smape": self.median_naive_smape,
+                "median_direction": self.median_direction,
+            }
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,20 +314,22 @@ class WalkForwardResult:
     out_dir: Path
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "walk_forward": {
-                "folds": self.wf_spec.folds,
-                "val_bars": self.wf_spec.val_bars,
-                "min_train_bars": self.wf_spec.min_train_bars,
-                "train_bars": self.wf_spec.train_bars,
-                "purge_bars": self.wf_spec.purge_for(self.window_spec),
-            },
-            "spec": self.window_spec.to_dict(),
-            "config": self.config.to_dict(),
-            "summary": self.summary.to_dict(),
-            "results": [result.to_dict() for result in self.results],
-            "out_dir": str(self.out_dir),
-        }
+        return json_safe(
+            {
+                "walk_forward": {
+                    "folds": self.wf_spec.folds,
+                    "val_bars": self.wf_spec.val_bars,
+                    "min_train_bars": self.wf_spec.min_train_bars,
+                    "train_bars": self.wf_spec.train_bars,
+                    "purge_bars": self.wf_spec.purge_for(self.window_spec),
+                },
+                "spec": self.window_spec.to_dict(),
+                "config": self.config.to_dict(),
+                "summary": self.summary.to_dict(),
+                "results": [result.to_dict() for result in self.results],
+                "out_dir": str(self.out_dir),
+            }
+        )
 
 
 def _bootstrap_mean_ci(
@@ -500,7 +508,7 @@ def walk_forward(
         summary=_summary(frozen, wf_spec, tuple(seeds)),
         out_dir=root,
     )
-    (root / "walkforward.json").write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    (root / "walkforward.json").write_text(dumps_strict(result.to_dict()) + "\n")
     return result
 
 

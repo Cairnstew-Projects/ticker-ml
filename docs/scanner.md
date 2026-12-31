@@ -78,7 +78,7 @@ the universe changes; compare scores only between runs with the same spec.
 
 | Component | Raw feature | Transform |
 |---|---|---|
-| `liquidity` | median `close × volume` over the lookback | linear in `log10`, `$10k → 0`, `$100M → 1` |
+| `liquidity` | median dollar volume over the lookback: `quote_volume` when supplied, else `close × volume` | linear in `log10`, `$10k → 0`, `$100M → 1` |
 | `movement` | median absolute bar return | `x / (x + 0.01)` |
 | `trend` | absolute trailing return over the lookback | `x / (x + 10%)` |
 | `structure` | absolute lag-1 autocorrelation of returns | `x / (x + 0.25)` |
@@ -110,16 +110,17 @@ list the current definitions, their weight vectors, and their gates.
 Fourteen named profiles cover the main triage styles. `lb/min/ref/win` are
 `lookback`, `min_bars`, `reference_bars`, and `windows`; weights are ordered
 `liq/mov/trn/str/nws/qlt`. Gates are `$` median-dollar-volume floors, `stale`
-freshness limits, and `shortlist` / `corr` correlation-aware shortlist caps.
-The bar counts and durations assume the default 1h timeframe; override them
-when scanning daily or 4h data.
+freshness limits, `shortlist` / `corr` correlation-aware shortlist caps, and
+`news` partial news-coverage floors (`min_news_coverage`). The bar counts and
+durations assume the default 1h timeframe; override them when scanning daily
+or 4h data.
 
 | Profile | Strategy | lb/min/ref/win | Gates | Weights |
 |---|---|---|---|---|
 | `balanced` | general due diligence | 168/200/720/1 | none | 25/20/15/15/15/10 |
 | `liquid` | execution / size | 168/200/720/1 | $1.0M, 48h | 45/15/10/10/10/10 |
 | `momentum` | short-horizon continuation | 168/200/720/3 | $250k, 24h, 10, 0.80 | 15/25/35/15/5/5 |
-| `news` | news/sentiment flow | 168/200/720/2 | $100k, 24h | 10/15/10/20/35/10 |
+| `news` | news/sentiment flow | 168/200/720/2 | $100k, 24h, news 5% | 10/15/10/20/35/10 |
 | `trend_following` | longer-horizon trend persistence | 336/400/720/3 | $500k, 72h, 10, 0.70 | 20/10/35/20/5/10 |
 | `mean_reversion` | short-lookback oscillation | 48/120/240/3 | $250k, 24h | 20/20/5/35/5/15 |
 | `breakout` | range break / expansion | 72/168/336/2 | $250k, 24h | 15/30/25/10/5/15 |
@@ -191,7 +192,10 @@ A ticker is ranked but marked `skip` when:
 - the last close is not a positive price,
 - `--min-liquidity` is set and median dollar volume is unknown or below it,
 - `--max-stale` is set and the last bar is older than the duration relative to
-  `--as-of` (or now).
+  `--as-of` (or now),
+- `--min-news-coverage` is set and observed news coverage is unknown or below
+  the fraction (the `news` profile uses 5%, so a ticker with no signals file is
+  skipped with an explicit reason instead of scoring zero news as eligible).
 
 Skipped tickers are still listed (with reasons) and sort after eligible ones.
 A file that cannot be parsed is reported in `errors` and does not abort the
@@ -215,16 +219,20 @@ preferably across several seeds and rolling folds.
 
 ## Producer coverage and extended signals
 
-`ticker-news-signals history --extended` now supplies historical news breadth
-and disagreement (`source_count`, `sentiment_std`, `scorer_std`); the contract
+`ticker-news-signals history --extended --json` now supplies historical news
+breadth and disagreement (`source_count`, `sentiment_std`, `scorer_std`) plus
+producer coverage/quality metadata; the contract
 and `align` preserve those optional fields, and scanner features report
 observed `news_breadth` and `sentiment_disagreement` (NaN when absent). Scanner
 features also report `expected_bars`, `bar_coverage`, and `max_gap_bars` with a
 warning when bars are missing. Fetch also writes a `<file>.meta.json` sidecar
 with producer coverage, missing-cell shares, row and dropped-row counts, drop
-categories, selected candle source, and provenance. Scanner artifacts expose
-per-ticker signal presence and news coverage, and the preflight reads the
-sidecars offline.
+categories, selected candle source, and provenance; signal sidecars keep the
+producer's `data_quality` and per-source coverage block. Scanner artifacts
+expose per-ticker signal presence and news coverage, embed compact
+`prices_meta`/`signals_meta` sidecar provenance in `scan.json`, `suite.json`,
+and each rank (with a warning when a sidecar is malformed), and the preflight
+reads the sidecars offline.
 
 Point-in-time derivatives and market metadata remain triage inputs only; none
 of these fields becomes a forecast or a trade signal.

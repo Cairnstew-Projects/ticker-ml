@@ -124,6 +124,8 @@ def compute_features(
 
     The frame must already be aligned by :func:`ticker_ml.data.frames.align`;
     the scanner never re-implements the join or the return calculation.
+    Dollar volume prefers the producer's optional ``quote_volume`` field when
+    present and falls back to ``close * volume`` per row.
     """
     if lookback < 2:
         raise ValueError("lookback must be at least 2")
@@ -144,7 +146,14 @@ def compute_features(
         warnings.append("too few returns for volatility/autocorrelation")
 
     volume = pd.to_numeric(window["volume"], errors="coerce")
-    dollar_volume = (window["close"] * volume).replace([np.inf, -np.inf], np.nan)
+    fallback_volume = (window["close"] * volume).replace([np.inf, -np.inf], np.nan)
+    if "quote_volume" in window.columns:
+        quote_volume = pd.to_numeric(window["quote_volume"], errors="coerce")
+        quote_values = np.asarray(quote_volume, dtype=np.float64)
+        quote_volume = quote_volume.where(np.isfinite(quote_values), np.nan)
+        dollar_volume = quote_volume.where(quote_volume.notna(), fallback_volume)
+    else:
+        dollar_volume = fallback_volume
     priced_volume = dollar_volume.dropna()
     median_dollar_volume = (
         _finite(float(np.median(priced_volume.to_numpy(dtype="float64"))))

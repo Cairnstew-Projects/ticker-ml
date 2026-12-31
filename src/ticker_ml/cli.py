@@ -254,6 +254,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="drop tickers whose median dollar volume is below this floor",
     )
     scan.add_argument(
+        "--min-news-coverage",
+        type=float,
+        default=None,
+        metavar="SHARE",
+        help="skip tickers whose observed news coverage is below this fraction (0-1)",
+    )
+    scan.add_argument(
         "--top",
         type=int,
         default=None,

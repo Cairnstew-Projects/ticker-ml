@@ -12,7 +12,7 @@ import pytest
 import ticker_ml.scanner.suite as scanner_suite
 from ticker_ml.cli import main
 from ticker_ml.config import Config
-from ticker_ml.data.frames import save_prices
+from ticker_ml.data.frames import save_prices, sidecar_path
 from ticker_ml.scanner import (
     SCAN_PROFILES,
     WEIGHT_PRESETS,
@@ -70,7 +70,11 @@ def test_suite_runs_every_registered_profile_and_writes_json(tmp_path: Path) -> 
         name = entry["profile"]
         assert (out / name / "scan.json").is_file()
         assert Path(entry["scan_json"]) == out / name / "scan.json"
-        assert entry["eligible"] >= 1
+        if name == "news":
+            assert entry["eligible"] == 0
+            assert "news coverage" in " ".join(entry["ineligible"]["AAA_USD"])
+        else:
+            assert entry["eligible"] >= 1
         assert entry["scan"]["spec"]["profile"] == name
         assert entry["scan"]["scanned"] == 2
 
@@ -245,6 +249,37 @@ def test_suite_json_omits_non_finite_numbers(tmp_path: Path) -> None:
 
     json.loads((out / "suite.json").read_text(), parse_constant=reject_constant)
     json.loads((out / "balanced" / "scan.json").read_text(), parse_constant=reject_constant)
+
+
+def test_suite_embeds_sidecar_provenance_with_nulls_when_absent(tmp_path: Path) -> None:
+    data, as_of = _universe(tmp_path, bars=240)
+    sidecar_path(data / "AAA_USD_1h_prices.csv").write_text(
+        json.dumps(
+            {
+                "ticker": "AAA_USD",
+                "timeframe": "1h",
+                "command": ["tickerkit", "AAA_USD", "--history", "--json"],
+                "rows": 240,
+                "dropped_rows": 0,
+                "missing_cells": {"volume": 0.0},
+                "candle_source": "consensus",
+                "coverage": {"fields": {"close": 1.0}},
+            }
+        )
+    )
+    out = tmp_path / "suite"
+    run_profile_suite(data_dir=data, out_dir=out, profiles=["balanced"], as_of=as_of)
+    payload = json.loads((out / "suite.json").read_text())
+    assert payload["prices_meta"]["AAA_USD"]["rows"] == 240
+    assert payload["prices_meta"]["AAA_USD"]["candle_source"] == "consensus"
+    assert payload["prices_meta"]["BBB_USD"] is None
+    assert payload["signals_meta"]["AAA_USD"] is None
+    assert payload["signals_meta"]["BBB_USD"] is None
+    embedded = {
+        rank["label"]: rank["prices_meta"] for rank in payload["profiles"][0]["scan"]["ranking"]
+    }
+    assert embedded["AAA_USD"]["rows"] == 240
+    assert embedded["BBB_USD"] is None
 
 
 def test_suite_exposes_signal_coverage_per_ticker(tmp_path: Path) -> None:

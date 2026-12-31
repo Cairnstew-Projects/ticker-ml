@@ -277,8 +277,9 @@ jobs:
               missing=1
             fi
           done
-          if ! grep -qiE '^[[:space:]]*[`*_]*FINDINGS:' "$RESPONSE"; then
-            echo "::warning title=data-quality response missing verdict::FINDINGS: line is absent"
+          first_line="$(awk 'NF {print; exit}' "$RESPONSE" | tr -d '\r')"
+          if ! printf '%s' "$first_line" | grep -qE '^FINDINGS: (none|found)$'; then
+            echo "::warning title=data-quality response invalid verdict::first non-empty line must be FINDINGS: none or FINDINGS: found (got: ${first_line:0:80})"
             missing=1
           fi
           spec=".opencode-ci/data-quality/upstream.json"
@@ -319,12 +320,9 @@ jobs:
         run: |
           set -euo pipefail
           findings=unknown
-          if line="$(grep -m1 -iE '^[[:space:]]*[`*_]*FINDINGS:' "$RESPONSE")"; then
-            findings="$(printf '%s' "$line" \
-              | sed -E 's/^.*FINDINGS:[[:space:]]*//' \
-              | tr -d '`*_:' | tr -d '\r' \
-              | tr '[:upper:]' '[:lower:]' \
-              | awk '{print $1}')"
+          first_line="$(awk 'NF {print; exit}' "$RESPONSE" | tr -d '\r')"
+          if printf '%s' "$first_line" | grep -qE '^FINDINGS: (none|found)$'; then
+            findings="${first_line#FINDINGS: }"
           fi
           {
             echo "## Data quality proposals"
@@ -437,6 +435,10 @@ jobs:
         # Only used by the fetch step; the scanner reads canonical files.
         run: pip install "git+https://github.com/Cairnstew-Projects/tickerkit.git@main"
 
+      - name: Install ticker-news-signals
+        # Only used by the signals fetch step; the scanner reads canonical files.
+        run: pip install "git+https://github.com/Cairnstew-Projects/ticker-news-signals.git@main"
+
       - name: Fetch canonical prices
         env:
           REPO_TICKERS: ${{ vars.SCANNER_TICKERS }}
@@ -455,6 +457,28 @@ jobs:
             echo "::error title=no scanner data::no canonical prices files were fetched"
             exit 1
           fi
+
+      - name: Fetch canonical signals
+        env:
+          REPO_TICKERS: ${{ vars.SCANNER_TICKERS }}
+          DEFAULT_TICKERS: "BTC/USD ETH/USD SOL/USD"
+        shell: bash
+        run: |
+          set -euo pipefail
+          tickers="${SCAN_TICKERS_INPUT:-${REPO_TICKERS:-$DEFAULT_TICKERS}}"
+          start="$(date -u -d '30 days ago' +%F)"
+          end="$(date -u +%F)"
+          granularity="hour"
+          if [ "$SCAN_TIMEFRAME" = "1d" ]; then
+            granularity="day"
+          fi
+          echo "signals window: $start..$end ($granularity)"
+          for ticker in $tickers; do
+            if ! ticker-ml signals "$ticker" --start "$start" --end "$end" \
+              --granularity "$granularity"; then
+              echo "::warning title=scanner signals fetch failed::ticker=${ticker}"
+            fi
+          done
 
       - name: Run scanner suite
         id: suite

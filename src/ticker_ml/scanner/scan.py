@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Config, normalize_timeframe, slugify_ticker, utc_stamp
-from ..data.frames import align, load_prices, load_signals
+from ..data.frames import align, load_prices, load_signals, sidecar_summary
 from ..errors import DataContractError, TickerMLError
 from .artifacts import write_scan_outputs
 from .diversify import ShortlistSelection, select_shortlist
@@ -62,6 +62,7 @@ class ScanSpec:
     max_stale: pd.Timedelta | str | None = None
     shortlist: int | None = None
     max_correlation: float | None = None
+    min_news_coverage: float | None = None
     profile: str | None = None
 
     def __post_init__(self) -> None:
@@ -82,6 +83,7 @@ class ScanSpec:
             max_stale=self.max_stale,
             shortlist=self.shortlist,
             max_correlation=self.max_correlation,
+            min_news_coverage=self.min_news_coverage,
         )
         if stale is not None:
             object.__setattr__(self, "max_stale", stale)
@@ -92,7 +94,8 @@ class ScanSpec:
 
         Passing a keyword with ``None`` clears that profile default where the
         field allows it (``min_dollar_volume``, ``max_stale``, ``shortlist``,
-        ``max_correlation``). Unknown override keys raise ``TypeError``.
+        ``max_correlation``, ``min_news_coverage``). Unknown override keys
+        raise ``TypeError``.
         """
         profile = profile_for(name)
         values = profile.spec_kwargs()
@@ -118,6 +121,7 @@ class ScanSpec:
             "max_stale_seconds": float(stale.total_seconds()) if stale is not None else None,
             "shortlist": self.shortlist,
             "max_correlation": self.max_correlation,
+            "min_news_coverage": self.min_news_coverage,
             "weights": self.weights.to_dict(),
         }
 
@@ -134,6 +138,8 @@ class TickerRank:
     prices: Path | None = None
     signals: Path | None = None
     stability: ScoreStability | None = None
+    prices_meta: dict[str, Any] | None = None
+    signals_meta: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -145,6 +151,8 @@ class TickerRank:
             "features": self.features.to_dict(),
             "prices": str(self.prices) if self.prices is not None else None,
             "signals": str(self.signals) if self.signals is not None else None,
+            "prices_meta": self.prices_meta,
+            "signals_meta": self.signals_meta,
         }
 
 
@@ -304,6 +312,15 @@ def _eligibility(
                     f"last bar {features.end.isoformat()} is {_format_duration(age)} old "
                     f"(max stale {_format_duration(stale)})"
                 )
+    if spec.min_news_coverage is not None:
+        coverage = features.news_coverage
+        if not np.isfinite(coverage):
+            reasons.append("news coverage floor set but coverage is unavailable")
+        elif coverage < spec.min_news_coverage:
+            reasons.append(
+                f"news coverage {coverage * 100.0:.0f}% below floor "
+                f"{spec.min_news_coverage * 100.0:.0f}%"
+            )
     return tuple(reasons)
 
 
@@ -351,15 +368,33 @@ def _lookback_returns(frame: pd.DataFrame, lookback: int) -> pd.Series:
     return pd.Series(values, index=pd.DatetimeIndex(window.index), name="close_return")
 
 
+def _sidecar_for(path: Path | None, *, kind: str, warnings: list[str]) -> dict[str, Any] | None:
+    if path is None or not path.is_file():
+        return None
+    try:
+        return sidecar_summary(path)
+    except DataContractError as exc:
+        warnings.append(f"{kind} sidecar unreadable: {exc}")
+        return None
+
+
 def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | None) -> _ScanEntry:
     if not item.prices.is_file():
         raise DataContractError(f"{item.label}: prices file not found: {item.prices}")
+    sidecar_warnings: list[str] = []
+    prices_meta = _sidecar_for(item.prices, kind="prices", warnings=sidecar_warnings)
+    signals_meta = _sidecar_for(item.signals, kind="signals", warnings=sidecar_warnings)
     prices = load_prices(item.prices)
     signals = None
     if item.signals is not None and item.signals.is_file():
         signals = load_signals(item.signals)
     frame = _as_of_frame(align(prices, signals, frequency=spec.frequency), as_of)
     features = compute_features(frame, label=item.label, lookback=spec.lookback)
+    if sidecar_warnings:
+        features = replace(
+            features,
+            warnings=(*features.warnings, *sidecar_warnings),
+        )
     components = score_features(features, spec.weights, reference_bars=spec.reference_bars)
     reasons = _eligibility(features, spec, as_of)
     rank = TickerRank(
@@ -371,6 +406,8 @@ def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | Non
         prices=item.prices,
         signals=item.signals,
         stability=_score_stability(frame, item.label, spec),
+        prices_meta=prices_meta,
+        signals_meta=signals_meta,
     )
     return _ScanEntry(rank=rank, returns=_lookback_returns(frame, spec.lookback))
 

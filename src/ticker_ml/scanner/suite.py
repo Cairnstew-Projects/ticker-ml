@@ -82,6 +82,8 @@ class ScannerSuiteResult:
     as_of: str | None = None
     signals_present: dict[str, bool] = field(default_factory=dict)
     news_coverage: dict[str, float] = field(default_factory=dict)
+    prices_meta: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    signals_meta: dict[str, dict[str, Any] | None] = field(default_factory=dict)
 
     @property
     def failed(self) -> tuple[ProfileSuiteEntry, ...]:
@@ -97,6 +99,8 @@ class ScannerSuiteResult:
             "news_coverage": {
                 label: finite_or_none(value) for label, value in self.news_coverage.items()
             },
+            "prices_meta": dict(self.prices_meta),
+            "signals_meta": dict(self.signals_meta),
             "profile_count": len(self.profiles),
             "failed": len(self.failed),
             "out_dir": str(self.out_dir),
@@ -182,11 +186,15 @@ def run_profile_suite(
         )
 
     coverage: dict[str, float] = {}
+    prices_meta: dict[str, dict[str, Any] | None] = {}
+    signals_meta: dict[str, dict[str, Any] | None] = {}
     for entry in entries:
         if entry.result is None:
             continue
         for rank in entry.result.ranks:
             coverage.setdefault(rank.label, rank.features.news_coverage)
+            prices_meta.setdefault(rank.label, rank.prices_meta)
+            signals_meta.setdefault(rank.label, rank.signals_meta)
     suite = ScannerSuiteResult(
         created_at=created_at,
         out_dir=suite_dir,
@@ -196,6 +204,8 @@ def run_profile_suite(
         as_of=str(as_of) if as_of is not None else None,
         signals_present={item.label: item.signals is not None for item in items},
         news_coverage=coverage,
+        prices_meta=prices_meta,
+        signals_meta=signals_meta,
     )
     (suite_dir / "suite.json").write_text(
         json.dumps(suite.to_dict(), indent=2, allow_nan=False) + "\n"

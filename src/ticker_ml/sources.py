@@ -14,16 +14,16 @@ import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
 from .config import Config, normalize_timeframe, slugify_ticker
 from .data.frames import (
+    OPTIONAL_PRICE_COLUMNS,
     OPTIONAL_SIGNAL_FIELDS,
     PRICE_COLUMNS,
     SIGNAL_COLUMNS,
-    parse_signal_lines,
     save_prices,
     sidecar_path,
     signals_from_records,
@@ -140,12 +140,72 @@ def _producer_coverage(payload: dict[str, Any], candles: list[dict[str, Any]]) -
             str(key)
             for candle in candles
             for key in candle
-            if key not in {"timestamp", *PRICE_COLUMNS}
+            if key not in {"timestamp", *PRICE_COLUMNS, *OPTIONAL_PRICE_COLUMNS}
         }
     )
     if candle_fields:
         found["bar_fields"] = candle_fields
     return found
+
+
+def _signal_producer_coverage(entry: dict[str, Any]) -> dict[str, Any]:
+    """Compact producer coverage/quality block from a ``history`` envelope entry.
+
+    Keys the producer did not supply stay explicitly ``None``/``null`` rather
+    than being defaulted to fabricated counts.
+    """
+    quality = entry.get("data_quality")
+    raw_series = entry.get("series")
+    series: list[dict[str, Any]] | None = None
+    if isinstance(raw_series, list):
+        series = []
+        for item in raw_series:
+            if not isinstance(item, dict):
+                continue
+            entry_item = cast("dict[str, Any]", item)
+            articles = entry_item.get("articles")
+            coverage = entry_item.get("coverage")
+            provenance = entry_item.get("provenance")
+            series.append(
+                {
+                    "source": entry_item.get("source"),
+                    "granularity": entry_item.get("granularity"),
+                    "article_count": len(articles) if isinstance(articles, list) else None,
+                    "coverage": coverage if isinstance(coverage, dict) else None,
+                    "provenance": provenance if isinstance(provenance, dict) else None,
+                }
+            )
+    return {
+        "data_quality": quality if isinstance(quality, dict) else None,
+        "series": series,
+    }
+
+
+def _parse_history_envelope(stdout: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Parse ``ticker-news-signals history --json`` vectors and producer metadata."""
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise DataContractError(f"ticker-news-signals returned invalid JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise DataContractError("ticker-news-signals returned JSON that is not an object")
+    history = payload.get("history")
+    if not isinstance(history, list) or not all(isinstance(item, dict) for item in history):
+        raise DataContractError("ticker-news-signals history JSON must contain a 'history' list")
+    if len(history) != 1:
+        raise DataContractError(
+            f"ticker-news-signals returned {len(history)} history result(s); expected 1"
+        )
+    entry = cast("dict[str, Any]", history[0])
+    vectors = entry.get("vectors")
+    if not isinstance(vectors, list):
+        raise DataContractError("ticker-news-signals history result must contain a 'vectors' list")
+    records: list[dict[str, Any]] = []
+    for position, vector in enumerate(vectors, start=1):
+        if not isinstance(vector, dict):
+            raise DataContractError(f"ticker-news-signals vector {position} must be a JSON object")
+        records.append(cast("dict[str, Any]", vector))
+    return records, _signal_producer_coverage(entry)
 
 
 def _candle_list(value: Any, *, source: str, field: str) -> list[dict[str, Any]]:
@@ -203,10 +263,10 @@ def _candles_to_frame(
     frame = pd.DataFrame.from_records(candles)
     if "timestamp" not in frame.columns or "close" not in frame.columns:
         raise DataContractError("history candles are missing 'timestamp' or 'close'")
-    for column in ("open", "high", "low", "close", "volume"):
+    for column in (*PRICE_COLUMNS, *OPTIONAL_PRICE_COLUMNS):
         if column in frame.columns:
             frame[column] = pd.to_numeric(frame[column], errors="coerce")
-        else:
+        elif column in PRICE_COLUMNS:
             frame[column] = float("nan")
     timestamps = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
     invalid_timestamps = int(timestamps.isna().sum())
@@ -226,7 +286,8 @@ def _candles_to_frame(
     }
     if frame.empty:
         raise DataContractError("history candles contained no usable rows")
-    return frame.loc[:, ["open", "high", "low", "close", "volume"]], breakdown
+    optional = [column for column in OPTIONAL_PRICE_COLUMNS if column in frame.columns]
+    return frame.loc[:, [*PRICE_COLUMNS, *optional]], breakdown
 
 
 def candles_to_frame(candles: list[dict[str, Any]]) -> pd.DataFrame:
@@ -268,7 +329,11 @@ def fetch_prices(
     path = Path(out) if out is not None else config.prices_path(ticker, timeframe)
     save_prices(frame, path)
     producer = _producer_coverage(payload, candles)
-    missing = _missing_shares(frame, PRICE_COLUMNS)
+    price_fields = (
+        *PRICE_COLUMNS,
+        *(column for column in OPTIONAL_PRICE_COLUMNS if column in frame.columns),
+    )
+    missing = _missing_shares(frame, price_fields)
     coverage = dict(producer)
     coverage.update(selected)
     coverage.update(breakdown)
@@ -330,9 +395,11 @@ def fetch_signals(
 
     Historical reconstruction uses the Wayback archive, so a sparse window is
     normal; the required fields are the five-field contract, with optional
-    extended fields preserved when emitted. For live hourly vectors use
-    ``ticker-news-signals pull --append`` from a timer and point ``--signals``
-    at the same file.
+    extended fields preserved when emitted. The command requests the JSON
+    history envelope so the sidecar can keep the producer's ``data_quality``
+    and per-source coverage alongside the canonical records. For live hourly
+    vectors use ``ticker-news-signals pull --append`` from a timer and point
+    ``--signals`` at the same file.
     """
     config = config or Config.from_env()
     ticker = _argument(ticker, field="ticker")
@@ -352,9 +419,15 @@ def fetch_signals(
         "--granularity",
         granularity,
         "--extended",
+        "--json",
     ]
     stdout = _run(command, config.timeout_seconds)
-    records = parse_signal_lines(stdout.splitlines(), source="ticker-news-signals")
+    if not stdout.strip():
+        raise TickerMLError(
+            "ticker-news-signals returned no vectors for this window; "
+            "the Wayback archive may be sparse — widen the window or use a live pull"
+        )
+    records, producer = _parse_history_envelope(stdout)
     if not records:
         raise TickerMLError(
             "ticker-news-signals returned no vectors for this window; "
@@ -377,6 +450,7 @@ def fetch_signals(
             field: (field in frame.columns and bool(frame[field].notna().any()))
             for field in OPTIONAL_SIGNAL_FIELDS
         },
+        "producer": producer,
     }
     if not frame.empty:
         coverage["start"] = pd.Timestamp(str(frame.index.min())).isoformat()

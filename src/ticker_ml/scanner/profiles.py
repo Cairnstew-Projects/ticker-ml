@@ -38,6 +38,7 @@ class ScanProfile:
     max_stale: str | None = None
     shortlist: int | None = None
     max_correlation: float | None = None
+    min_news_coverage: float | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
@@ -55,6 +56,7 @@ class ScanProfile:
             max_stale=self.max_stale,
             shortlist=self.shortlist,
             max_correlation=self.max_correlation,
+            min_news_coverage=self.min_news_coverage,
             prefix=f"{self.name}: ",
         )
 
@@ -71,6 +73,7 @@ class ScanProfile:
             "max_stale": self.max_stale,
             "shortlist": self.shortlist,
             "max_correlation": self.max_correlation,
+            "min_news_coverage": self.min_news_coverage,
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -87,6 +90,7 @@ class ScanProfile:
             "max_stale": self.max_stale,
             "shortlist": self.shortlist,
             "max_correlation": self.max_correlation,
+            "min_news_coverage": self.min_news_coverage,
         }
 
 
@@ -132,7 +136,10 @@ def _profiles() -> dict[str, ScanProfile]:
         ScanProfile(
             name="news",
             strategy="news-flow",
-            description="News-aware ranking: coverage and sentiment intensity dominate.",
+            description=(
+                "News-aware ranking: coverage and sentiment intensity dominate; requires "
+                "observed news coverage."
+            ),
             weights=WEIGHT_PRESETS["news"],
             lookback=168,
             min_bars=200,
@@ -140,6 +147,7 @@ def _profiles() -> dict[str, ScanProfile]:
             windows=2,
             min_dollar_volume=100_000.0,
             max_stale="24h",
+            min_news_coverage=0.05,
         ),
         ScanProfile(
             name="trend_following",

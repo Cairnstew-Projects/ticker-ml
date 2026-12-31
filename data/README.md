@@ -15,6 +15,9 @@ timestamp,open,high,low,close,volume
 - `timestamp` is ISO-8601 UTC (tickerkit's consensus bar open time).
 - `open`, `high`, `low`, `volume` may be blank when a source only published a
   close. Missing values are **not** back-filled from `close`.
+- Optional producer liquidity fields `quote_volume` and `trade_count` are
+  preserved when tickerkit emits them; files without them keep the core five
+  volume/OHLC columns.
 - Rows are sorted and de-duplicated; a missing `close` row is dropped because it
   cannot be a forecast target.
 
@@ -34,8 +37,9 @@ The canonical ticker-news-signals record, one object per line:
 - Optional extended fields emitted by `--extended` are preserved:
   `source_count`, `sentiment_std`, and `scorer_std` (finite non-negative
   numbers when present).
-- `ticker-ml signals` uses `ticker-news-signals history --extended` (Wayback
-  archive). A live timer can instead run
+- `ticker-ml signals` uses `ticker-news-signals history --extended --json`
+  (Wayback archive) and reads the `vectors` plus producer metadata from the
+  JSON envelope. A live timer can instead run
   `ticker-news-signals pull --append --output <file>`.
 
 ## Fetch metadata sidecars
@@ -47,8 +51,13 @@ records `ticker`, `timeframe`, `command`, `created_at`, `input_rows`, `rows`,
 (producer coverage when supplied, plus field coverage and time bounds). Price
 sidecars also break drops into `duplicate_rows`, `invalid_timestamp_rows`, and
 `invalid_close_rows` and record the selected `candle_source` and
-`candle_series_kind`; those fields are mirrored in `coverage`. The scanner
-preflight reads these files offline without calling the producers.
+`candle_series_kind`; those fields are mirrored in `coverage`. Signal sidecars
+add a `coverage.producer` block with the producer's `data_quality` and
+per-source `series` coverage/provenance/article counts; unavailable fields are
+`null` rather than defaulted numbers. The scanner preflight reads these files
+offline without calling the producers. `run.json`, `scan.json`, and
+`suite.json` embed compact `prices_meta`/`signals_meta` sidecar summaries (or
+`null` when a sidecar is absent) so artifacts stay traceable to their fetch.
 
 ## Joining
 
@@ -58,7 +67,9 @@ left-joins. Multiple signal vectors in the same bucket are aggregated: mean
 `source_count`, and mean `sentiment_std`/`scorer_std` when present. An hour
 without news gets `signals_missing = 1` and neutral values, so the model can
 learn to discount absent news instead of treating a fabricated zero as a
-confident neutral score.
+confident neutral score. `align(..., fill_missing_signals=False)` keeps absent
+signal fields as `NaN` while still setting `signals_missing = 1`; the default
+`True` preserves the neutral fill.
 
 ## Derived features
 
@@ -75,8 +86,12 @@ timestamp:
 | `close_momentum_24` | trailing 24-bar return `close / close[-24] - 1` |
 | `volume_zscore_24` | trailing 24-bar volume z-score (0 when volume is missing) |
 | `bar_range` | `(high - low) / close` (0 when high/low are missing) |
+| `volume_missing` | 1 when the bar's `volume` input is missing, else 0 |
+| `ohlc_missing` | 1 when any of `open`/`high`/`low` is missing, else 0 |
 | `hour_sin`, `hour_cos` | UTC hour of day as a unit-circle pair |
 | `day_sin`, `day_cos` | UTC day of week as a unit-circle pair |
 
-Missing inputs become neutral zero rather than NaN. These columns are available
-to `--features` without changing the canonical prices CSV.
+Missing inputs still become neutral zero in the derived values above rather
+than NaN; the causal `volume_missing` and `ohlc_missing` indicators keep them
+distinguishable from measured zeros. These columns are available to
+`--features` without changing the canonical prices CSV.

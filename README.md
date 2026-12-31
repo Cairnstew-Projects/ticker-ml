@@ -132,8 +132,9 @@ can be changed with `--train-fraction`, `--val-fraction`, and `--test-fraction`
 regularisation. `--loss` selects `huber` (default), `mse`, or `mae`; `mae`
 optimises the same error used by the skill score. A single-split `train` run
 also prints the drift, historical-mean, AR(1), and ridge-linear reference
-baselines fitted on train and scored on test, so the model is compared with
-trivial rules as well as persistence.
+baselines fitted on train and scored on test (and records them under
+`baselines` in `run.json`), so the model is compared with trivial rules as
+well as persistence.
 
 ```bash
 ticker-ml train --prices data/ETH_USD_1h_prices.csv --features close --model cnn
@@ -305,7 +306,11 @@ checkpoint tensors.
 - Every metric block includes the persistence baseline. `skill > 0` is the bar.
 - `train` and `walk-forward` also report drift, historical-mean, AR(1), and
   ridge-linear reference baselines fitted on train only, so persistence is not
-  the only comparator.
+  the only comparator; the single-split run stores them in `run.json`.
+- `metrics.json` and `walkforward.json` are strict JSON (undefined values are
+  `null`), `Metrics` records the effective sample counts (`mape_n`, `smape_n`,
+  `direction_n`) used after skipping near-zero denominators or unchanged bars,
+  and `run.json`/scanner artifacts embed compact fetch-sidecar provenance.
 - One split and one run are not an out-of-sample measurement. Report the spread
   across seeds before claiming an edge.
 

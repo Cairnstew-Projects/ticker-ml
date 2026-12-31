@@ -13,19 +13,25 @@ def fmt_number(value: float, digits: int = 5) -> str:
     return f"{value:.{digits}f}"
 
 
+def _count_suffix(count: int | None) -> str:
+    return "" if count is None else f" (n={count})"
+
+
 def metrics_block(metrics: Metrics) -> str:
     """A short multi-line summary of one split."""
     return "\n".join(
         [
             f"  n={metrics.n}  MAE={fmt_number(metrics.mae)}  RMSE={fmt_number(metrics.rmse)}",
-            f"  MAPE={fmt_number(metrics.mape, 3)}%  sMAPE={fmt_number(metrics.smape, 3)}%",
+            f"  MAPE={fmt_number(metrics.mape, 3)}%{_count_suffix(metrics.mape_n)}  "
+            f"sMAPE={fmt_number(metrics.smape, 3)}%{_count_suffix(metrics.smape_n)}",
             f"  naive MAE={fmt_number(metrics.naive_mae)}  "
             f"skill={fmt_number(metrics.skill_score, 3)}",
             f"  naive RMSE={fmt_number(metrics.naive_rmse)}  "
             f"skill RMSE={fmt_number(metrics.skill_rmse, 3)}",
             f"  naive sMAPE={fmt_number(metrics.naive_smape, 3)}%  "
             f"skill sMAPE={fmt_number(metrics.skill_smape, 3)}",
-            f"  direction={fmt_number(metrics.direction_accuracy * 100.0, 2)}%",
+            f"  direction={fmt_number(metrics.direction_accuracy * 100.0, 2)}%"
+            f"{_count_suffix(metrics.direction_n)}",
         ]
     )
 

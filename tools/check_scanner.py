@@ -3,8 +3,9 @@
 
 Emits a Markdown report for the daily data-quality action. The synthetic check
 writes a temporary canonical dataset so it works in a clean CI checkout where
-``data/`` is git-ignored, and the optional ``--suite-dir`` inspects the scanner
-suite artifact produced by the sibling daily scanner job.
+``data/`` is git-ignored, and the required ``--suite-dir`` inspects the scanner
+suite artifact produced by the sibling daily scanner job; a missing artifact
+fails the preflight instead of silently passing.
 
 Run with ``PYTHONPATH=src`` (or ``nix develop``):
 
@@ -259,8 +260,7 @@ def _check_synthetic() -> tuple[list[str], bool]:
 
 def _check_suite_artifact(suite_dir: Path | None) -> tuple[list[str], bool]:
     if suite_dir is None:
-        lines = ["- latest scanner suite artifact: not available (not supplied)"]
-        return lines, True
+        return ["- FAIL latest scanner suite artifact missing: --suite-dir was not supplied"], False
     if not suite_dir.is_dir():
         return [f"- FAIL suite artifact directory not found: {suite_dir}"], False
     suite_json = suite_dir / "suite.json"
@@ -451,6 +451,8 @@ def _check_action() -> tuple[list[str], bool]:
             "prompt-template: data-quality",
             "upstream.json",
             "scanner-suite:",
+            "Fetch canonical signals",
+            "FINDINGS: (none|found)",
         ]
         missing = [needle for needle in required if needle not in text]
         if missing:

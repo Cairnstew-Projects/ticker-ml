@@ -12,7 +12,6 @@ import numpy as np
 import torch
 
 from . import __version__
-from .baselines import score_baselines
 from .config import Config
 from .data.windows import WindowSpec
 from .errors import TickerMLError
@@ -164,7 +163,7 @@ def cmd_train(args: argparse.Namespace) -> int:
     result = train_dataset(data, config, out_dir=args.out, name=args.name)
     _print_run(result)
     print("\ntest reference baselines (fit on train):")
-    print(baselines_line(score_baselines(data.train, data.test)))
+    print(baselines_line(result.baselines))
     return 0
 
 
@@ -215,6 +214,7 @@ def _scan_spec_from_args(args: argparse.Namespace) -> ScanSpec:
                 ("max_stale", args.max_stale),
                 ("shortlist", args.shortlist),
                 ("max_correlation", args.max_correlation),
+                ("min_news_coverage", args.min_news_coverage),
                 ("top", args.top),
             )
             if value is not None
@@ -238,6 +238,7 @@ def _scan_spec_from_args(args: argparse.Namespace) -> ScanSpec:
         max_stale=args.max_stale,
         shortlist=args.shortlist,
         max_correlation=args.max_correlation,
+        min_news_coverage=args.min_news_coverage,
     )
 
 
