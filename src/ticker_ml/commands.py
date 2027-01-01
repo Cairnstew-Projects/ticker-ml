@@ -399,6 +399,8 @@ def cmd_show(args: argparse.Namespace) -> int:
             except (KeyError, OverflowError, TypeError, ValueError) as exc:
                 raise TickerMLError(f"{run_path}: invalid baselines ({exc})") from exc
     if args.json:
+        if baselines is not None:
+            payload["baselines"] = baselines.to_dict()
         print(json.dumps(payload, indent=2))
         return 0
     print(f"run: {run}")

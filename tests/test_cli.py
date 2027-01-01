@@ -258,6 +258,10 @@ def test_show_prints_reference_baselines_from_run_manifest(
     for label in ("drift=0.100", "mean=-2.000", "ar1=0.200", "linear=0.300"):
         assert label in out
 
+    assert main(["show", "--run", str(run), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["baselines"]["linear_skill"] == 0.3
+
 
 def test_show_rejects_malformed_baselines(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
