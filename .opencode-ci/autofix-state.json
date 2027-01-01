@@ -483,6 +483,15 @@
           "outcome": "pending"
         }
       ]
+    },
+    "pr-52": {
+      "attempts": [
+        {
+          "issue": 52,
+          "at": "2027-01-01T01:48:06.755254024Z",
+          "outcome": "pending"
+        }
+      ]
     }
   },
   "events": [
@@ -1040,6 +1049,12 @@
       "type": "attempt",
       "fingerprint": "flow-harden",
       "at": "2027-01-01T01:39:18.298419726Z"
+    },
+    {
+      "type": "attempt",
+      "fingerprint": "pr-52",
+      "issue": 52,
+      "at": "2027-01-01T01:48:06.755254024Z"
     }
   ]
 }
