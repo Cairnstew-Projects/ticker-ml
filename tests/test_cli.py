@@ -218,6 +218,78 @@ def test_show_missing_run_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixt
     assert "error:" in capsys.readouterr().err
 
 
+def test_show_prints_reference_baselines_from_run_manifest(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "metrics.json").write_text(
+        json.dumps(
+            {
+                "test": {
+                    "n": 3,
+                    "mae": 0.5,
+                    "rmse": 0.6,
+                    "mape": 1.0,
+                    "smape": 1.0,
+                    "naive_mae": 1.0,
+                    "naive_mape": 2.0,
+                    "skill_score": 0.5,
+                    "direction_accuracy": 0.5,
+                }
+            }
+        )
+    )
+    (run / "run.json").write_text(
+        json.dumps(
+            {
+                "baselines": {
+                    "drift_skill": 0.1,
+                    "mean_skill": -2.0,
+                    "ar1_skill": 0.2,
+                    "linear_skill": 0.3,
+                }
+            }
+        )
+    )
+    assert main(["show", "--run", str(run)]) == 0
+    out = capsys.readouterr().out
+    assert "test reference baselines (fit on train):" in out
+    for label in ("drift=0.100", "mean=-2.000", "ar1=0.200", "linear=0.300"):
+        assert label in out
+
+    assert main(["show", "--run", str(run), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["baselines"]["linear_skill"] == 0.3
+
+
+def test_show_rejects_malformed_baselines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "metrics.json").write_text(
+        json.dumps(
+            {
+                "test": {
+                    "n": 3,
+                    "mae": 0.5,
+                    "rmse": 0.6,
+                    "mape": 1.0,
+                    "smape": 1.0,
+                    "naive_mae": 1.0,
+                    "naive_mape": 2.0,
+                    "skill_score": 0.5,
+                    "direction_accuracy": 0.5,
+                }
+            }
+        )
+    )
+    (run / "run.json").write_text(json.dumps({"baselines": {"drift_skill": 0.1}}))
+    assert main(["show", "--run", str(run)]) == 1
+    assert "invalid baselines" in capsys.readouterr().err
+
+
 def test_train_can_target_a_non_close_feature(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

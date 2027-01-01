@@ -16,7 +16,7 @@ from .config import Config
 from .data.windows import WindowSpec
 from .errors import TickerMLError
 from .evaluate import load_checkpoint, predict_split
-from .metrics import Metrics
+from .metrics import BaselineSkills, Metrics
 from .metrics import evaluate as evaluate_predictions
 from .pipelines import (
     inspect_prices,
@@ -381,13 +381,35 @@ def cmd_show(args: argparse.Namespace) -> int:
                 metrics_by_split[split] = Metrics.from_dict(entry)
             except (KeyError, OverflowError, TypeError, ValueError) as exc:
                 raise TickerMLError(f"{metrics_path}: invalid {split} metrics ({exc})") from exc
+    baselines: BaselineSkills | None = None
+    run_path = run / "run.json"
+    if run_path.is_file():
+        try:
+            manifest = json.loads(run_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise TickerMLError(f"{run_path}: cannot read run metadata ({exc})") from exc
+        if not isinstance(manifest, dict):
+            raise TickerMLError(f"{run_path}: expected a JSON object")
+        baseline_entry = manifest.get("baselines")
+        if baseline_entry is not None:
+            if not isinstance(baseline_entry, dict):
+                raise TickerMLError(f"{run_path}: baselines must be an object")
+            try:
+                baselines = BaselineSkills.from_dict(baseline_entry)
+            except (KeyError, OverflowError, TypeError, ValueError) as exc:
+                raise TickerMLError(f"{run_path}: invalid baselines ({exc})") from exc
     if args.json:
+        if baselines is not None:
+            payload["baselines"] = baselines.to_dict()
         print(json.dumps(payload, indent=2))
         return 0
     print(f"run: {run}")
     for split, metrics in metrics_by_split.items():
         print(f"\n{split}:")
         print(metrics_block(metrics))
+    if baselines is not None:
+        print("\ntest reference baselines (fit on train):")
+        print(baselines_line(baselines))
     return 0
 
 
