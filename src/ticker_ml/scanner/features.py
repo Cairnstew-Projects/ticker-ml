@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from ..errors import DataContractError
-from .validation import finite_or_none
+from ..serialization import finite_or_none
 
 REQUIRED_COLUMNS = ("close", "close_return", "volume", "signals_missing")
 
@@ -222,7 +222,6 @@ def compute_features(
     if ohlc_completeness < 1.0:
         warnings.append(f"OHLCV fields are {ohlc_completeness * 100:.0f}% populated")
 
-    index = pd.DatetimeIndex(window.index)
     return TickerFeatures(
         label=label,
         bars=len(ordered),

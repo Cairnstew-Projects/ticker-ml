@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from .validation import finite_or_none
+from ..serialization import finite_or_none
 
 #: Minimum overlapping return observations before a correlation counts.
 MIN_CORRELATION_OBSERVATIONS = 2

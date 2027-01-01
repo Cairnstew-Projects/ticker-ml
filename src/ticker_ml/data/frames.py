@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 
 from ..errors import DataContractError
+from ..serialization import dumps_strict
 
 PRICE_COLUMNS = ("open", "high", "low", "close", "volume")
 OPTIONAL_PRICE_COLUMNS = ("quote_volume", "trade_count")
@@ -114,7 +115,6 @@ def load_prices(path: str | Path) -> pd.DataFrame:
         if column in raw.columns:
             raw[column] = pd.to_numeric(raw[column], errors="coerce")
 
-    raw["close"] = pd.to_numeric(raw["close"], errors="coerce")
     frame = raw.loc[
         :,
         [
@@ -313,7 +313,7 @@ def write_signals(records: Iterable[dict[str, Any]], path: str | Path) -> Path:
     ]
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [json.dumps(record, sort_keys=True) for record in validated]
+    lines = [dumps_strict(record, indent=None, sort_keys=True) for record in validated]
     path.write_text("\n".join(lines) + ("\n" if lines else ""))
     return path
 

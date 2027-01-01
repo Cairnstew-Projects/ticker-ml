@@ -105,6 +105,17 @@ def test_suite_includes_a_profile_added_to_the_registry(
     assert probe_entry["scan"]["spec"]["windows"] == 2
 
 
+def test_suite_rejects_an_empty_profile_list(tmp_path: Path) -> None:
+    data, as_of = _universe(tmp_path, bars=240)
+    with pytest.raises(ValueError, match="at least one scan profile"):
+        run_profile_suite(
+            data_dir=data,
+            out_dir=tmp_path / "suite",
+            profiles=[],
+            as_of=as_of,
+        )
+
+
 def test_suite_records_a_failed_profile_and_keeps_the_rest(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

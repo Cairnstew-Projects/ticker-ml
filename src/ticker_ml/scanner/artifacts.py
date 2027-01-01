@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import csv
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
+
+from ..serialization import dumps_strict
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .scan import ScanResult, TickerRank
@@ -112,12 +113,8 @@ def _write_csv(ranks: tuple[TickerRank, ...], path: Path) -> None:
 def write_scan_outputs(run_dir: Path, result: ScanResult) -> None:
     """Write ``scan.json``, shortlist files, and ``ranking.csv``."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "scan.json").write_text(
-        json.dumps(result.to_dict(), indent=2, allow_nan=False) + "\n"
-    )
-    (run_dir / "shortlist.json").write_text(
-        json.dumps(result.shortlist.to_dict(), indent=2, allow_nan=False) + "\n"
-    )
+    (run_dir / "scan.json").write_text(dumps_strict(result.to_dict()) + "\n")
+    (run_dir / "shortlist.json").write_text(dumps_strict(result.shortlist.to_dict()) + "\n")
     (run_dir / "shortlist.txt").write_text(
         "".join(f"{label}\n" for label in result.shortlist.labels)
     )
