@@ -206,6 +206,19 @@ class BaselineSkills:
     def to_dict(self) -> dict[str, Any]:
         return json_safe(asdict(self))
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> BaselineSkills:
+        def _load_float(key: str) -> float:
+            value = data[key]
+            return float("nan") if value is None else float(value)
+
+        return cls(
+            drift_skill=_load_float("drift_skill"),
+            mean_skill=_load_float("mean_skill"),
+            ar1_skill=_load_float("ar1_skill"),
+            linear_skill=_load_float("linear_skill"),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class MoveRegimeSkill:
