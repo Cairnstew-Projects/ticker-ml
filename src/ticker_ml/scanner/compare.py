@@ -69,12 +69,12 @@ class ScanSnapshot:
             if not isinstance(label, str) or not label.strip():
                 raise TickerMLError(f"{path}: ranking row {position} has no label")
             score = row.get("score")
-            if score is None:
-                score = {}
             if not isinstance(score, dict):
                 raise TickerMLError(f"{path}: ranking row {position} score is not an object")
+            if "total" not in score:
+                raise TickerMLError(f"{path}: ranking row {position} has no numeric score")
             try:
-                total = float(score.get("total", 0.0))
+                total = float(score["total"])
             except (TypeError, ValueError, OverflowError) as exc:
                 raise TickerMLError(
                     f"{path}: ranking row {position} has a non-numeric score"
@@ -84,7 +84,9 @@ class ScanSnapshot:
             eligible = row.get("eligible", False)
             if not isinstance(eligible, bool):
                 raise TickerMLError(f"{path}: ranking row {position} eligible is not a boolean")
-            reasons = row.get("reasons") or ()
+            reasons = row.get("reasons", [])
+            if reasons is None:
+                reasons = ()
             if not isinstance(reasons, (list, tuple)):
                 raise TickerMLError(f"{path}: ranking row {position} reasons is not a list")
             if not all(isinstance(reason, str) for reason in reasons):

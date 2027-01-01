@@ -30,6 +30,7 @@ from .data.frames import (
     write_signals,
 )
 from .errors import DataContractError, SourceUnavailableError, TickerMLError
+from .serialization import dumps_strict
 
 TICKERKIT_HINT = (
     "tickerkit was not found. Install it "
@@ -91,6 +92,7 @@ def _run(command: list[str], timeout: float) -> str:
             command,
             capture_output=True,
             text=True,
+            stdin=subprocess.DEVNULL,
             timeout=timeout,
             check=False,
         )
@@ -122,7 +124,7 @@ def _missing_shares(frame: pd.DataFrame, columns: tuple[str, ...]) -> dict[str, 
 def _write_sidecar(path: Path, payload: dict[str, Any]) -> Path:
     meta_path = sidecar_path(path)
     meta_path.parent.mkdir(parents=True, exist_ok=True)
-    meta_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    meta_path.write_text(dumps_strict(payload, sort_keys=True) + "\n")
     return meta_path
 
 

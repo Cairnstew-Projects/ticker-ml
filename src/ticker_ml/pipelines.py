@@ -193,6 +193,6 @@ def train_dataset(
     """Name a run consistently with the demo layout."""
     if out_dir is None:
         config_obj = Config.from_env()
-        label = name or f"{config.model}-{config.seed}-{utc_stamp()}"
+        label = name if name is not None else f"{config.model}-{config.seed}-{utc_stamp()}"
         out_dir = config_obj.run_path(label)
     return train(data, config, out_dir)

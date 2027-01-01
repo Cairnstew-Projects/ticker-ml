@@ -19,13 +19,14 @@ import pandas as pd
 from ..config import Config, normalize_timeframe, slugify_ticker, utc_stamp
 from ..data.frames import align, load_prices, load_signals, sidecar_summary
 from ..errors import DataContractError, TickerMLError
+from ..serialization import finite_or_none
 from .artifacts import write_scan_outputs
 from .diversify import ShortlistSelection, select_shortlist
 from .features import TickerFeatures, compute_features
 from .profiles import SCAN_PROFILES, profile_for
 from .render import scan_table
 from .score import ScoreComponents, ScoreStability, ScoreWeights, score_features
-from .validation import finite_or_none, validate_scan_bounds
+from .validation import validate_scan_bounds
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,13 +253,18 @@ def ticker_inputs(
     return tuple(inputs)
 
 
-def _as_of_frame(frame: pd.DataFrame, as_of: pd.Timestamp | str | None) -> pd.DataFrame:
-    if as_of is None:
-        return frame
+def _as_of_timestamp(as_of: pd.Timestamp | str) -> pd.Timestamp:
     stamp = pd.Timestamp(as_of)
     if stamp.tzinfo is None:
         stamp = stamp.tz_localize("UTC")
-    cut = frame.loc[frame.index <= stamp.tz_convert("UTC")]
+    return cast(pd.Timestamp, stamp.tz_convert("UTC"))
+
+
+def _as_of_frame(frame: pd.DataFrame, as_of: pd.Timestamp | str | None) -> pd.DataFrame:
+    if as_of is None:
+        return frame
+    stamp = _as_of_timestamp(as_of)
+    cut = frame.loc[frame.index <= stamp]
     if cut.empty:
         raise DataContractError(f"no bars at or before as_of={stamp.isoformat()}")
     return cut
@@ -267,10 +273,7 @@ def _as_of_frame(frame: pd.DataFrame, as_of: pd.Timestamp | str | None) -> pd.Da
 def _stale_reference(as_of: pd.Timestamp | str | None) -> pd.Timestamp:
     if as_of is None:
         return pd.Timestamp.now(tz="UTC")
-    stamp = pd.Timestamp(as_of)
-    if stamp.tzinfo is None:
-        stamp = stamp.tz_localize("UTC")
-    return cast(pd.Timestamp, stamp.tz_convert("UTC"))
+    return _as_of_timestamp(as_of)
 
 
 def _format_duration(delta: pd.Timedelta) -> str:
@@ -386,7 +389,9 @@ def _scan_one(item: TickerInput, spec: ScanSpec, as_of: pd.Timestamp | str | Non
     signals_meta = _sidecar_for(item.signals, kind="signals", warnings=sidecar_warnings)
     prices = load_prices(item.prices)
     signals = None
-    if item.signals is not None and item.signals.is_file():
+    if item.signals is not None:
+        if not item.signals.is_file():
+            raise DataContractError(f"{item.label}: signals file not found: {item.signals}")
         signals = load_signals(item.signals)
     frame = _as_of_frame(align(prices, signals, frequency=spec.frequency), as_of)
     features = compute_features(frame, label=item.label, lookback=spec.lookback)

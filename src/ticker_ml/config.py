@@ -104,4 +104,13 @@ class Config:
         return self.data_dir / f"{slugify_ticker(ticker)}_signals.jsonl"
 
     def run_path(self, name: str) -> Path:
+        if (
+            not isinstance(name, str)
+            or not name
+            or name in {".", ".."}
+            or "/" in name
+            or "\\" in name
+            or any(not char.isprintable() for char in name)
+        ):
+            raise DataContractError(f"invalid run name {name!r}: use a single directory name")
         return self.runs_dir / name

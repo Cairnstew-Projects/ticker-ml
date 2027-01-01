@@ -8,7 +8,6 @@ the suite writes one self-contained ``suite.json`` next to them.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -19,9 +18,9 @@ import pandas as pd
 
 from ..config import Config, utc_stamp
 from ..errors import TickerMLError
+from ..serialization import dumps_strict, finite_or_none
 from .profiles import SCAN_PROFILES, profile_for
 from .scan import ScanResult, ScanSpec, TickerInput, discover_tickers, run_scan
-from .validation import finite_or_none
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +108,11 @@ class ScannerSuiteResult:
 
 
 def _profile_names(profiles: Sequence[str] | None) -> tuple[str, ...]:
-    if not profiles:
+    if profiles is None:
         return tuple(SCAN_PROFILES)
     names = tuple(dict.fromkeys(name.strip() for name in profiles if name.strip()))
     if not names:
-        return tuple(SCAN_PROFILES)
+        raise ValueError("at least one scan profile is required")
     for name in names:
         profile_for(name)
     return names
@@ -207,9 +206,7 @@ def run_profile_suite(
         prices_meta=prices_meta,
         signals_meta=signals_meta,
     )
-    (suite_dir / "suite.json").write_text(
-        json.dumps(suite.to_dict(), indent=2, allow_nan=False) + "\n"
-    )
+    (suite_dir / "suite.json").write_text(dumps_strict(suite.to_dict()) + "\n")
     return suite
 
 

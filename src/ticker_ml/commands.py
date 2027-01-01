@@ -38,6 +38,7 @@ from .scanner import (
     ticker_inputs,
     weights_for,
 )
+from .serialization import dumps_strict
 from .sources import available_sources, fetch_prices, fetch_signals
 from .train import RunResult, TrainConfig
 from .walkforward import WalkForwardSpec, walk_forward, walkforward_table
@@ -100,7 +101,7 @@ def cmd_signals(args: argparse.Namespace) -> int:
 def cmd_inspect(args: argparse.Namespace) -> int:
     report = inspect_prices(args.prices, args.signals, frequency=args.frequency)
     if args.json:
-        print(json.dumps(report.to_dict(), indent=2))
+        print(dumps_strict(report.to_dict()))
         return 0
     print(f"prices: {report.bars} bars, {report.start.isoformat()} -> {report.end.isoformat()}")
     print(f"spacing: {report.spacing}")
@@ -193,7 +194,7 @@ def cmd_walk_forward(args: argparse.Namespace) -> int:
         out_dir=args.out,
     )
     if args.json:
-        print(json.dumps(result.to_dict(), indent=2))
+        print(dumps_strict(result.to_dict()))
         return 0
     print(walkforward_table(result))
     print(f"\nrun: {result.out_dir}")
@@ -268,7 +269,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         config=config,
     )
     if args.json:
-        print(json.dumps(result.to_dict(), indent=2))
+        print(dumps_strict(result.to_dict()))
         return 0
     print(
         f"scan: {len(result.ranks)} ticker(s), {result.spec.timeframe} bars, "
@@ -297,7 +298,7 @@ def cmd_scan_suite(args: argparse.Namespace) -> int:
         config=config,
     )
     if args.json:
-        print(json.dumps(result.to_dict(), indent=2))
+        print(dumps_strict(result.to_dict()))
     else:
         print(suite_table(result))
         print(f"\nrun: {result.out_dir}")
@@ -307,7 +308,7 @@ def cmd_scan_suite(args: argparse.Namespace) -> int:
 def cmd_scan_diff(args: argparse.Namespace) -> int:
     comparison = compare_scans(args.before, args.after)
     if args.json:
-        print(json.dumps(comparison.to_dict(), indent=2))
+        print(dumps_strict(comparison.to_dict()))
         return 0
     print(comparison.table)
     return 0
@@ -331,15 +332,14 @@ def cmd_predict(args: argparse.Namespace) -> int:
         frame.to_csv(out, date_format="%Y-%m-%dT%H:%M:%SZ")
     if args.json:
         print(
-            json.dumps(
+            dumps_strict(
                 {
                     "run": str(args.run),
                     "split": args.split,
                     "samples": len(frame),
                     "metrics": metrics.to_dict(),
                     "out": str(out) if out is not None else None,
-                },
-                indent=2,
+                }
             )
         )
         return 0
@@ -354,7 +354,7 @@ def cmd_predict(args: argparse.Namespace) -> int:
 def cmd_profiles(args: argparse.Namespace) -> int:
     profiles = list(SCAN_PROFILES.values())
     if args.json:
-        print(json.dumps([profile.to_dict() for profile in profiles], indent=2))
+        print(dumps_strict([profile.to_dict() for profile in profiles]))
         return 0
     print(profiles_table(profiles))
     return 0
@@ -382,7 +382,7 @@ def cmd_show(args: argparse.Namespace) -> int:
             except (KeyError, OverflowError, TypeError, ValueError) as exc:
                 raise TickerMLError(f"{metrics_path}: invalid {split} metrics ({exc})") from exc
     if args.json:
-        print(json.dumps(payload, indent=2))
+        print(dumps_strict(payload))
         return 0
     print(f"run: {run}")
     for split, metrics in metrics_by_split.items():

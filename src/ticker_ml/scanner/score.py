@@ -13,8 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..serialization import finite_or_none
 from .features import TickerFeatures
-from .validation import finite_or_none
 
 SCORE_KEYS = ("liquidity", "movement", "trend", "structure", "news", "quality")
 

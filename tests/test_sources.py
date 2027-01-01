@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -314,11 +315,18 @@ def test_run_nonzero_exit_is_actionable(monkeypatch: pytest.MonkeyPatch) -> None
         stderr = "boom"
         stdout = ""
 
-    monkeypatch.setattr("ticker_ml.sources.subprocess.run", lambda *a, **k: Completed())
+    seen: dict[str, object] = {}
+
+    def fake_run(*args: object, **kwargs: object) -> Completed:
+        seen.update(kwargs)
+        return Completed()
+
+    monkeypatch.setattr("ticker_ml.sources.subprocess.run", fake_run)
     from ticker_ml.sources import _run
 
     with pytest.raises(TickerMLError, match="exited 2: boom"):
         _run(["tickerkit", "BTC"], 5)
+    assert seen["stdin"] is subprocess.DEVNULL
 
 
 def test_signal_frame_requires_fields() -> None:

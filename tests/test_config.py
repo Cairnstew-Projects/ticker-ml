@@ -26,6 +26,13 @@ def test_paths_are_data_dir_relative(tmp_path: Path) -> None:
     assert config.run_path("demo") == tmp_path / "runs" / "demo"
 
 
+def test_run_path_rejects_traversal_and_control_characters(tmp_path: Path) -> None:
+    config = Config(runs_dir=tmp_path / "runs")
+    for name in ("", ".", "..", "../escape", "a/b", "a\\b", "bad\nname"):
+        with pytest.raises(DataContractError):
+            config.run_path(name)
+
+
 def test_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TICKER_ML_DATA_DIR", str(tmp_path / "d"))
     monkeypatch.setenv("TICKER_ML_RUNS_DIR", str(tmp_path / "r"))

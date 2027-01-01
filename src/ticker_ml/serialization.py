@@ -31,6 +31,11 @@ def json_safe(value: Any) -> Any:
     return value
 
 
-def dumps_strict(value: Any) -> str:
+def dumps_strict(
+    value: Any,
+    *,
+    indent: int | None = 2,
+    sort_keys: bool = False,
+) -> str:
     """Serialise ``value`` as strict JSON (non-finite floats become ``null``)."""
-    return json.dumps(json_safe(value), indent=2, allow_nan=False)
+    return json.dumps(json_safe(value), indent=indent, sort_keys=sort_keys, allow_nan=False)

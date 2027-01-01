@@ -626,6 +626,42 @@ def test_compare_rejects_malformed_score(tmp_path: Path) -> None:
         compare_scans(before, before)
 
 
+def test_compare_rejects_missing_score_and_non_list_reasons(tmp_path: Path) -> None:
+    from ticker_ml.errors import TickerMLError
+
+    before = tmp_path / "before"
+    before.mkdir()
+    cases = (
+        ({"ranking": [{"label": "AAA"}]}, "score is not an object"),
+        ({"ranking": [{"label": "AAA", "score": {}}]}, "no numeric score"),
+        (
+            {"ranking": [{"label": "AAA", "score": {"total": 1.0}, "reasons": ""}]},
+            "reasons is not a list",
+        ),
+    )
+    for payload, message in cases:
+        (before / "scan.json").write_text(json.dumps(payload))
+        with pytest.raises(TickerMLError, match=message):
+            compare_scans(before, before)
+
+
+def test_run_scan_records_missing_supplied_signals_file(tmp_path: Path) -> None:
+    prices = save_prices(_prices(), tmp_path / "AAA_USD_1h_prices.csv")
+    result = run_scan(
+        (
+            TickerInput(
+                label="AAA_USD",
+                prices=prices,
+                signals=tmp_path / "missing_signals.jsonl",
+            ),
+        ),
+        spec=ScanSpec(lookback=48, min_bars=48),
+        out_dir=tmp_path / "scan",
+    )
+    assert result.ranks == ()
+    assert "signals file not found" in result.errors[0].message
+
+
 def test_compare_rejects_overflowing_score(tmp_path: Path) -> None:
     from ticker_ml.errors import TickerMLError
 
