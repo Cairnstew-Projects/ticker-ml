@@ -525,7 +525,9 @@
         {
           "issue": 55,
           "at": "2027-01-02T01:46:05.816967881Z",
-          "outcome": "pending"
+          "outcome": "merged",
+          "sha": "c24fc7b6be6925474f236b1c9edc370d55640bb7",
+          "ci": "green"
         }
       ]
     }
@@ -1136,6 +1138,14 @@
       "fingerprint": "pr-55",
       "issue": 55,
       "at": "2027-01-02T01:46:05.816967881Z"
+    },
+    {
+      "type": "merge",
+      "fingerprint": "pr-55",
+      "issue": 55,
+      "at": "2027-01-02T01:57:47.191520122Z",
+      "sha": "c24fc7b6be6925474f236b1c9edc370d55640bb7",
+      "ci": "green"
     }
   ]
 }
