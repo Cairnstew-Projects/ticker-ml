@@ -254,6 +254,34 @@ def test_align_missing_input_flags_stay_distinct_from_zero_values() -> None:
     assert frame["bar_range"].iloc[1] == 0.0
 
 
+def test_align_fills_extended_signal_fields_on_missing_buckets() -> None:
+    prices = _prices(
+        ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"],
+        [100.0, 101.0, 102.0],
+    )
+    signals = pd.DataFrame(
+        {
+            "sentiment_score": [0.2],
+            "article_count": [1],
+            "novelty_flag": [False],
+            "source_count": [4.0],
+            "sentiment_std": [0.1],
+            "scorer_std": [0.05],
+        },
+        index=pd.DatetimeIndex(["2026-01-01T00:00:00Z"], name="timestamp"),
+    )
+    filled = align(prices, signals)
+    assert filled["source_count"].tolist() == pytest.approx([4.0, 0.0, 0.0])
+    assert filled["sentiment_std"].tolist() == pytest.approx([0.1, 0.0, 0.0])
+    assert filled["scorer_std"].tolist() == pytest.approx([0.05, 0.0, 0.0])
+    assert filled["signals_missing"].tolist() == pytest.approx([0.0, 1.0, 1.0])
+
+    raw = align(prices, signals, fill_missing_signals=False)
+    assert np.isnan(raw["source_count"].iloc[1])
+    assert np.isnan(raw["sentiment_std"].iloc[1])
+    assert np.isnan(raw["scorer_std"].iloc[1])
+
+
 def test_align_fill_missing_signals_false_keeps_raw_join() -> None:
     prices = _prices(["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"], [10.0, 11.0])
     signals = _signal("2026-01-01T01:30:00Z", 0.4, 2, True)

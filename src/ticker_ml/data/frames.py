@@ -379,7 +379,8 @@ def align(
 
     Missing inputs stay indistinguishable from measured zeros unless the
     caller reads the causal ``volume_missing`` and ``ohlc_missing`` flags.
-    ``fill_missing_signals=False`` keeps absent signal fields as ``NaN``
+    Optional extended signal fields (when present) share the same neutral-fill
+    rule. ``fill_missing_signals=False`` keeps absent signal fields as ``NaN``
     instead of filling neutral values; the ``signals_missing`` flag is always
     set. The default ``True`` preserves the neutral-fill contract.
     """
@@ -487,9 +488,14 @@ def align(
         present = joined["sentiment_score"].notna()
         joined["signals_missing"] = (~present).astype(float)
         if fill_missing_signals:
-            joined["sentiment_score"] = joined["sentiment_score"].fillna(0.0)
-            joined["article_count"] = joined["article_count"].fillna(0.0)
-            joined["novelty_flag"] = joined["novelty_flag"].fillna(0.0)
+            for column in (
+                "sentiment_score",
+                "article_count",
+                "novelty_flag",
+                *OPTIONAL_SIGNAL_FIELDS,
+            ):
+                if column in joined.columns:
+                    joined[column] = joined[column].fillna(0.0)
         bars = joined
     else:
         missing_value = 0.0 if fill_missing_signals else np.nan
